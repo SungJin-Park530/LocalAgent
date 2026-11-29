@@ -37,6 +37,7 @@ legacy/
 legacy/*
 !legacy/agent.py
 search_result/
+prompts/custom/*
 
 # chat history
 data/

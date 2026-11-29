@@ -87,6 +87,7 @@ def _normalize_room(room_id: str, room: dict) -> dict:
         "name": str(room.get("name") or room_id),
         "thread_id": str(room.get("thread_id") or room_id),
         "persona": room.get("persona"),
+        "custom_prompt": room.get("custom_prompt") if isinstance(room.get("custom_prompt"), str) else None,
         "selected_tools": selected_tools,
         "tools": get_tool_schemas_for_prompt_tools(selected_tools),
         "messages": messages if isinstance(messages, list) else [],

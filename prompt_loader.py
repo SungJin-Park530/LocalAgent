@@ -25,11 +25,18 @@ def get_available_personas(prompts_dir: str = PROMPTS_DIR) -> list[dict[str, str
     return personas
 
 
+def get_available_custom_prompts(prompts_dir: str = PROMPTS_DIR) -> list[str]:
+    custom_dir = Path(prompts_dir) / "custom"
+    return sorted(path.name for path in custom_dir.glob("*.md") if path.is_file())
+
+
 def assemble_system_prompt(
     selected_persona: str | None,
     selected_tools: list[str],
+    selected_custom_prompt: str | None = None,
+    prompts_dir: str = PROMPTS_DIR,
 ) -> str:
-    prompts_root = Path(PROMPTS_DIR)
+    prompts_root = Path(prompts_dir)
     sections = []
 
     if selected_persona:
@@ -86,5 +93,10 @@ def assemble_system_prompt(
             chat_path = workflow_dir / "00_chat_workflow.md"
         if chat_path.is_file():
             sections.append(_read_prompt(chat_path))
+
+    if selected_custom_prompt and Path(selected_custom_prompt).name == selected_custom_prompt:
+        custom_prompt_path = prompts_root / "custom" / selected_custom_prompt
+        if custom_prompt_path.is_file() and custom_prompt_path.suffix == ".md":
+            sections.append(_read_prompt(custom_prompt_path))
 
     return "\n\n".join(section for section in sections if section)

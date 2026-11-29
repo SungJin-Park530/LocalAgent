@@ -12,8 +12,8 @@ from langgraph.graph import END, START, StateGraph
 from config.categories import FILE_CATEGORIES
 from config.settings import PROMPTS_DIR
 from engine import delete_room_checkpoint
-from prompt_loader import assemble_system_prompt
-from room_manager import get_default_rooms
+from prompt_loader import assemble_system_prompt, get_available_custom_prompts
+from room_manager import get_default_rooms, load_room_state, save_room_state
 from tools import browser
 from tools import files
 
@@ -172,6 +172,52 @@ class CleanupRegressionTests(unittest.TestCase):
             if schema["function"]["name"] == "search_browser_history"
         )
         self.assertNotIn("get_current_time", json.dumps(browser_schema, ensure_ascii=False))
+
+    def test_custom_prompt_is_optional_and_loaded_by_filename(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            prompts_root = Path(temp_dir)
+            (prompts_root / "custom").mkdir()
+            (prompts_root / "workflow").mkdir()
+            (prompts_root / "workflow" / "00_chat.md").write_text(
+                "기본 채팅 프롬프트", encoding="utf-8"
+            )
+            (prompts_root / "custom" / "짧게.md").write_text(
+                "짧고 간결하게 답변", encoding="utf-8"
+            )
+
+            self.assertEqual(get_available_custom_prompts(temp_dir), ["짧게.md"])
+            unchanged = assemble_system_prompt(None, [], prompts_dir=temp_dir)
+            selected = assemble_system_prompt(
+                None,
+                [],
+                selected_custom_prompt="짧게.md",
+                prompts_dir=temp_dir,
+            )
+
+        self.assertEqual(unchanged, "기본 채팅 프롬프트")
+        self.assertEqual(selected, "기본 채팅 프롬프트\n\n짧고 간결하게 답변")
+
+    def test_custom_prompt_room_setting_survives_state_round_trip(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = str(Path(temp_dir) / "rooms.json")
+            rooms = {
+                "room_custom": {
+                    "name": "커스텀 테스트",
+                    "thread_id": "room_custom",
+                    "persona": None,
+                    "custom_prompt": "짧게.md",
+                    "selected_tools": [],
+                    "messages": [],
+                    "context": {},
+                }
+            }
+            save_room_state(rooms, "room_custom", path=state_path)
+            restored = load_room_state(path=state_path)
+
+        self.assertEqual(
+            restored["rooms"]["room_custom"]["custom_prompt"],
+            "짧게.md",
+        )
 
     def test_search_schema_categories_match_file_categories(self):
         search_schema = next(

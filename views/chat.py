@@ -4,7 +4,7 @@ import uuid
 import streamlit as st
 from config.settings import MODEL_PROFILES, DEFAULT_PROFILE
 from engine import delete_room_checkpoint, run_agent_engine
-from prompt_loader import get_available_personas
+from prompt_loader import get_available_custom_prompts, get_available_personas
 from room_manager import (
     get_available_tool_keys,
     load_room_state,
@@ -50,6 +50,14 @@ def render_chat_page() -> None:
             format_func=lambda key: no_persona if key == no_persona else persona_labels[key],
             key="new_room_persona",
         )
+        custom_prompts = get_available_custom_prompts()
+        custom_prompt_options = [None, *custom_prompts]
+        selected_custom_prompt_option = st.selectbox(
+            "커스텀 프롬프트",
+            options=custom_prompt_options,
+            format_func=lambda filename: "선택 안 함" if filename is None else filename,
+            key="new_room_custom_prompt",
+        )
         selected_tools = st.multiselect(
             "작업 도구",
             options=get_available_tool_keys(),
@@ -71,6 +79,7 @@ def render_chat_page() -> None:
                         "name": room_name.strip(),
                         "thread_id": new_room_id,
                         "persona": persona,
+                        "custom_prompt": selected_custom_prompt_option,
                         "selected_tools": selected_tools,
                         "tools": get_tool_schemas_for_prompt_tools(selected_tools),
                         "messages": [],
@@ -244,6 +253,19 @@ def render_chat_page() -> None:
                 disabled=st.session_state.is_generating,
                 key=f"persona_{st.session_state.active_room_id}",
             )
+            custom_prompts = get_available_custom_prompts()
+            custom_prompt_options = [None, *custom_prompts]
+            current_custom_prompt = active_room.get("custom_prompt")
+            if current_custom_prompt not in custom_prompts:
+                current_custom_prompt = None
+            selected_custom_prompt_option = st.selectbox(
+                "커스텀 프롬프트",
+                options=custom_prompt_options,
+                index=custom_prompt_options.index(current_custom_prompt),
+                format_func=lambda filename: "선택 안 함" if filename is None else filename,
+                disabled=st.session_state.is_generating,
+                key=f"custom_prompt_{st.session_state.active_room_id}",
+            )
             selected_tool_keys = get_available_tool_keys()
             selected_tools = st.multiselect(
                 "작업 도구",
@@ -259,6 +281,7 @@ def render_chat_page() -> None:
                 None if selected_persona_option == no_persona
                 else selected_persona_option
             )
+            active_room["custom_prompt"] = selected_custom_prompt_option
             active_room["selected_tools"] = selected_tools
             active_room["tools"] = get_tool_schemas_for_prompt_tools(selected_tools)
             active_room.setdefault("thread_id", st.session_state.active_room_id)
@@ -380,6 +403,7 @@ def render_chat_page() -> None:
                     user_message=user_input,
                     selected_persona=active_room.get("persona"),
                     selected_tools=active_room.get("selected_tools", []),
+                    selected_custom_prompt=active_room.get("custom_prompt"),
                     profile_key=selected_model_key,
                     room_context=room_context  # <-- context 전달
                 )

@@ -290,6 +290,7 @@ def run_agent_engine(
     selected_tools: list[str],
     profile_key: str = DEFAULT_PROFILE,
     room_context: dict = None,
+    selected_custom_prompt: str | None = None,
 ) -> Generator[dict, None, None]:
     """Streamlit UI의 run_agent_engine 호출을 랭그래프로 변환 실행하는 제너레이터"""
     # 1. 모델 인스턴스 준비
@@ -313,7 +314,11 @@ def run_agent_engine(
         reasoning=False,
     )
     
-    system_content = assemble_system_prompt(selected_persona, selected_tools)
+    system_content = assemble_system_prompt(
+        selected_persona,
+        selected_tools,
+        selected_custom_prompt=selected_custom_prompt,
+    )
 
     # 2. 방에 장착된 도구 인스턴스 필터링
     tools = get_tool_schemas_for_prompt_tools(selected_tools)
