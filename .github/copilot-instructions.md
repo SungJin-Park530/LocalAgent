@@ -8,9 +8,10 @@
 
 ## Test Organization
 - Keep only automated unit and regression tests in the repository-root `tests/` directory. When creating a test, add it under `tests/`; do not create test files in the repository root.
+- Organize tests by domain under `tests/chat/` for the general chat agent and `tests/coding/` for the coding workspace. Place tests for new independent features in their corresponding domain subdirectories.
 - The `practice/` directory stores concept-validation and manually run scripts; exclude it from automated test runs.
 - Keep `tests/` runnable immediately without external services such as Ollama. Isolate all file and database I/O with `tmp_path` or `:memory:` so tests do not pollute the project root.
-- Do not rerun the entire test suite in separate processes at every step. Run tests related to the changed module, or run one combined `pytest -q` at the end of the task.
+- Validate changes selectively with the relevant domain, such as `pytest tests/coding -q` or `pytest tests/chat -q`, rather than running the entire suite each time. Run the full `pytest -q` suite only for shared core changes or major structural refactoring.
 
 ## Prompt Example Templates
 - Maintain a matching `.md.example` template for each system or functional prompt, including prompts under `prompts/tools/`, `prompts/workflow/`, and `prompts/context_summary.md`.

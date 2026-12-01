@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
-from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_ollama import ChatOllama
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
@@ -22,6 +22,12 @@ READ_TOOL_NAMES = frozenset({"list_project_tree", "get_repo_map", "read_file_lin
 WRITE_TOOL_NAMES = frozenset({"replace_in_file", "create_or_overwrite_file"})
 MAX_FAILURES = 3
 COMPACT_MIN_CHARS = 500
+MAX_ZERO_WRITE_RETRIES = 2
+ZERO_WRITE_REMINDER = (
+    "아직 실제 파일이 생성되거나 수정되지 않았습니다. 텍스트 설명으로 끝내지 말고 반드시 "
+    "create_or_overwrite_file 또는 replace_in_file 도구를 호출하여 디스크에 파일을 반영한 뒤 보고하세요."
+)
+ZERO_WRITE_WARNING = "[⚠️ 주의: 이번 실행에서 실제로 생성되거나 수정된 파일이 없습니다.]"
 
 
 class CodingState(TypedDict):
@@ -30,6 +36,8 @@ class CodingState(TypedDict):
     failure_details: list[str]
     stopped: bool
     tool_index: int
+    has_written: bool
+    zero_write_retries: int
 
 
 def _compact_coding_messages(messages: list[BaseMessage], recent_window: int = 6) -> list[BaseMessage]:
@@ -44,6 +52,25 @@ def _compact_coding_messages(messages: list[BaseMessage], recent_window: int = 6
             })
         compacted.append(message)
     return compacted
+
+
+def _remove_blocked_plan_writes(messages: list[BaseMessage]) -> list[BaseMessage]:
+    blocked_ids = {
+        message.tool_call_id for message in messages
+        if isinstance(message, ToolMessage) and message.name in WRITE_TOOL_NAMES
+        and message.status == "error" and "현재 단계에서 허용되지 않은 도구" in str(message.content)
+    }
+    cleaned = []
+    for message in messages:
+        if isinstance(message, ToolMessage) and message.tool_call_id in blocked_ids:
+            continue
+        if isinstance(message, AIMessage) and any(call["id"] in blocked_ids for call in message.tool_calls):
+            calls = [call for call in message.tool_calls if call["id"] not in blocked_ids]
+            if not calls and not message.content:
+                continue
+            message = message.model_copy(update={"tool_calls": calls})
+        cleaned.append(message)
+    return cleaned
 
 
 def _load_coding_prompt(phase: Literal["plan", "act"]) -> str:
@@ -117,8 +144,18 @@ def _run_graph_events(
             except (OSError, UnicodeError, RuntimeError, ValueError, PermissionError) as error:
                 sections.append(f"{pinned}: 읽을 수 없음 ({error})")
         system_prompt = prompt + ("\n\n[고정된 핵심 파일 컨텍스트]\n" + "\n\n".join(sections) if sections else "")
-        response = runner.invoke([SystemMessage(content=system_prompt), *_compact_coding_messages(state["messages"])])
-        return {"messages": [response], "tool_index": 0}
+        model_messages = [SystemMessage(content=system_prompt), *_compact_coding_messages(state["messages"])]
+        retries = state["zero_write_retries"]
+        while True:
+            response = runner.invoke(model_messages)
+            if phase != "act" or response.tool_calls or (state["has_written"] and snapshot_manager.get_modified_files()):
+                break
+            if retries >= MAX_ZERO_WRITE_RETRIES:
+                response = response.model_copy(update={"content": f"{ZERO_WRITE_WARNING}\n\n{response.content}"})
+                break
+            model_messages.extend([response, HumanMessage(content=ZERO_WRITE_REMINDER)])
+            retries += 1
+        return {"messages": [response], "tool_index": 0, "zero_write_retries": retries}
 
     def tools_node(state: CodingState):
         failures = state["consecutive_failures"]
@@ -139,8 +176,11 @@ def _run_graph_events(
             failures = failures + 1 if failed else 0
             details = (details + [f"{name}: {result}"])[-MAX_FAILURES:] if failed else []
         output = ToolMessage(content=result, name=name, tool_call_id=call["id"], status="error" if failed else "success")
+        has_written = state["has_written"] or (
+            name in WRITE_TOOL_NAMES and not failed and bool(snapshot_manager.get_modified_files())
+        )
         return {"messages": [output], "consecutive_failures": failures, "failure_details": details,
-                "tool_index": state["tool_index"] + 1}
+            "tool_index": state["tool_index"] + 1, "has_written": has_written}
 
     def after_tool(state: CodingState):
         assistant = next(message for message in reversed(state["messages"]) if isinstance(message, AIMessage))
@@ -169,7 +209,9 @@ def _run_graph_events(
     pending_calls = {}
     try:
         for update in compiled.stream(
-            {"messages": list(messages), "consecutive_failures": 0, "failure_details": [], "stopped": False, "tool_index": 0},
+            {"messages": _remove_blocked_plan_writes(messages) if phase == "act" else list(messages),
+             "consecutive_failures": 0, "failure_details": [], "stopped": False,
+             "tool_index": 0, "has_written": False, "zero_write_retries": 0},
             config={"recursion_limit": 40}, stream_mode="updates",
         ):
             for node, values in update.items():

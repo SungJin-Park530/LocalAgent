@@ -114,6 +114,62 @@ def test_act_final_includes_verification(tmp_path):
     assert "✅ 문법 검증 통과: new.py" in events[-1]["verification"]
 
 
+def test_act_retries_text_only_response_then_writes(tmp_path):
+    model = FakeModel([
+        AIMessage(content="작업 완료"),
+        AIMessage(content="", tool_calls=[{"name": "create_or_overwrite_file", "args": {"file_path": "new.py", "content": "pass\n"}, "id": "write"}]),
+        AIMessage(content="실제 작성 완료"),
+    ])
+    events = list(stream_coding_agent([HumanMessage(content="작성")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert len(model.inputs) == 3
+    assert "아직 실제 파일이 생성되거나 수정되지 않았습니다" in model.inputs[1][-1].content
+    assert (tmp_path / "new.py").read_text(encoding="utf-8") == "pass\n"
+    assert events[-1]["content"] == "실제 작성 완료"
+    assert events[-1]["steps_log"][0]["ok"] is True
+
+
+def test_act_warns_after_two_zero_write_retries(tmp_path):
+    model = FakeModel([AIMessage(content="완료"), AIMessage(content="수정 완료"), AIMessage(content="끝")])
+    events = list(stream_coding_agent([HumanMessage(content="작성")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert len(model.inputs) == 3
+    assert events[-1]["content"] == "[⚠️ 주의: 이번 실행에서 실제로 생성되거나 수정된 파일이 없습니다.]\n\n끝"
+    assert events[-1]["message"].content == events[-1]["content"]
+
+
+def test_act_noop_write_does_not_bypass_guard(tmp_path):
+    (tmp_path / "same.py").write_text("pass\n", encoding="utf-8")
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {"file_path": "same.py", "old_block": "pass", "new_block": "pass"}, "id": "write"}]),
+        AIMessage(content="완료"), AIMessage(content="완료"), AIMessage(content="완료"),
+    ])
+    events = list(stream_coding_agent([HumanMessage(content="수정")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert len(model.inputs) == 4
+    assert events[-1]["content"].startswith("[⚠️ 주의:")
+
+
+def test_act_failed_write_does_not_bypass_guard(tmp_path):
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {"file_path": "missing.py", "old_block": "old", "new_block": "new"}, "id": "write"}]),
+        AIMessage(content="완료"), AIMessage(content="완료"), AIMessage(content="완료"),
+    ])
+    events = list(stream_coding_agent([HumanMessage(content="수정")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert events[-1]["steps_log"][0]["ok"] is False
+    assert len(model.inputs) == 4
+    assert events[-1]["content"].startswith("[⚠️ 주의:")
+
+
+def test_act_retry_limit_is_shared_across_read_tool_calls(tmp_path):
+    (tmp_path / "existing.py").write_text("pass\n", encoding="utf-8")
+    model = FakeModel([
+        AIMessage(content="완료"),
+        AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "existing.py"}, "id": "read"}]),
+        AIMessage(content="완료"), AIMessage(content="끝"),
+    ])
+    events = list(stream_coding_agent([HumanMessage(content="수정")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert len(model.inputs) == 4
+    assert events[-1]["content"].startswith("[⚠️ 주의:")
+
+
 def test_coding_and_local_model_presets(monkeypatch):
     import coding_engine
 
@@ -161,6 +217,27 @@ def test_plan_rejects_write_tool_even_if_model_calls_it(tmp_path):
     events = list(run_coding_agent([HumanMessage(content="계획")], tmp_path, "plan", WorkspaceSnapshotManager(tmp_path), model=model))
     assert not (tmp_path / "bad.py").exists()
     assert any("허용되지 않은 도구" in str(event.get("message", "")) for event in events)
+
+
+def test_act_removes_blocked_plan_write_but_keeps_other_tool_calls(tmp_path):
+    plan_call = AIMessage(content="", tool_calls=[
+        {"name": "create_or_overwrite_file", "args": {"file_path": "bad.py", "content": "pass"}, "id": "blocked"},
+        {"name": "read_file_lines", "args": {"file_path": "existing.py"}, "id": "read"},
+    ])
+    blocked = ToolMessage(content="[Error] PermissionError: 현재 단계에서 허용되지 않은 도구: create_or_overwrite_file", name="create_or_overwrite_file", tool_call_id="blocked", status="error")
+    read = ToolMessage(content="기존 내용", name="read_file_lines", tool_call_id="read")
+    messages = [HumanMessage(content="계획"), plan_call, blocked, read, AIMessage(content="승인할 계획"), HumanMessage(content="계획 승인")]
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "create_or_overwrite_file", "args": {"file_path": "new.py", "content": "pass\n"}, "id": "write"}]),
+        AIMessage(content="완료"),
+    ])
+    list(stream_coding_agent(messages, tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    model_messages = model.inputs[0]
+    calls = [call["id"] for message in model_messages if isinstance(message, AIMessage) for call in message.tool_calls]
+    results = [message.tool_call_id for message in model_messages if isinstance(message, ToolMessage)]
+    assert calls == ["read"] and results == ["read"]
+    assert any(message.content == "승인할 계획" for message in model_messages)
+    assert len(plan_call.tool_calls) == 2 and blocked in messages
 
 
 def test_act_uses_write_tools_and_snapshot_manager(tmp_path):
