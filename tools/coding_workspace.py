@@ -414,6 +414,14 @@ class WorkspaceSnapshotManager:
             del self._snapshots[relative]
         return restored
 
+    def get_modified_files(self) -> list[str]:
+        modified = []
+        for relative, snapshot in self._snapshots.items():
+            path = resolve_safe_path(self.workspace_root, relative)
+            if path.exists() != snapshot.existed or (path.exists() and path.read_bytes() != snapshot.original_bytes):
+                modified.append(relative.as_posix())
+        return modified
+
     def get_unified_diff(self) -> str:
         changes = []
         for relative, snapshot in self._snapshots.items():
@@ -435,6 +443,28 @@ class WorkspaceSnapshotManager:
                 new_name = f"b/{relative.as_posix()}" if path.exists() else "/dev/null"
                 changes.append(f"--- {old_name}\n+++ {new_name}\n")
         return "".join(changes)
+
+
+def verify_modified_files(workspace_root: str | Path, modified_files: list[str]) -> str:
+    if not modified_files:
+        return ""
+    results = []
+    for relative in modified_files:
+        try:
+            path = resolve_safe_path(workspace_root, relative)
+            if not path.is_file():
+                raise ValueError("파일을 찾을 수 없습니다")
+            if path.suffix.lower() == ".py":
+                text = read_text_safe(workspace_root, path)
+                if text.encoding is None:
+                    raise ValueError("텍스트 파일이 아닙니다")
+                ast.parse(text.content, filename=relative)
+                results.append(f"✅ 문법 검증 통과: {relative}")
+            else:
+                results.append(f"{relative}: 문법 검사 대상 아님")
+        except (OSError, UnicodeError, RuntimeError, ValueError, SyntaxError) as error:
+            results.append(f"⚠️ 주의 필요: {relative} ({error})")
+    return "\n".join(results)
 
 
 _active_snapshot_manager: ContextVar[WorkspaceSnapshotManager | None] = ContextVar(

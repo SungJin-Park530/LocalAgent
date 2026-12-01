@@ -3,6 +3,7 @@ import os
 
 # 프로젝트 루트 경로 (자동 감지)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(BASE_DIR, "data")
 
 # 캐시 및 임시 파일 디렉터리 설정 (없으면 자동 생성, 프로젝트 루트 경로)
 CACHE_DIR = os.path.join(BASE_DIR, "cache")
@@ -66,3 +67,8 @@ MODEL_PROFILES = {
 
 # 기본 선택 프로필
 DEFAULT_PROFILE = "default_model"
+
+CODING_MODEL_CANDIDATES = {
+    "qwen2.5-coder:14b": {"name": "qwen2.5-coder:14b", "options": {"temperature": 0.1, "reasoning": False}},
+    "deepseek-coder-v2:16b": {"name": "deepseek-coder-v2:16b", "options": {"temperature": 0.1, "reasoning": False}},
+}

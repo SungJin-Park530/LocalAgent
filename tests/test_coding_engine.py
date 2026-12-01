@@ -1,7 +1,7 @@
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from coding_engine import _compact_coding_messages, run_coding_agent
-from tools.coding_workspace import WorkspaceSnapshotManager
+from coding_engine import _compact_coding_messages, run_coding_agent, stream_coding_agent
+from tools.coding_workspace import WorkspaceSnapshotManager, verify_modified_files
 
 
 class FakeModel:
@@ -17,6 +17,112 @@ class FakeModel:
     def invoke(self, messages):
         self.inputs.append(messages)
         return next(self.responses)
+
+
+def test_stream_reports_tool_events_and_final(tmp_path):
+    (tmp_path / "target.py").write_text("pass\n", encoding="utf-8")
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "target.py", "start_line": 1, "end_line": 20}, "id": "call1"}]),
+        AIMessage(content="완료"),
+    ])
+    events = list(stream_coding_agent([HumanMessage(content="읽기")], tmp_path, "plan", WorkspaceSnapshotManager(tmp_path), model=model))
+    steps = events
+    assert [event["type"] for event in steps] == ["tool_start", "tool_end", "final"]
+    assert steps[0]["detail"] == "target.py (1~20행)"
+    assert steps[1]["ok"] is True
+    assert steps[2]["content"] == "완료"
+    assert steps[2]["steps_log"][0]["tool"] == "read_file_lines"
+    assert steps[2]["steps_log"][0]["ok"] is True
+
+
+def test_stream_reports_failed_tool(tmp_path):
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "missing.py"}, "id": "call1"}]),
+        AIMessage(content="실패"),
+    ])
+    events = list(stream_coding_agent([HumanMessage(content="읽기")], tmp_path, "plan", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert next(event for event in events if event["type"] == "tool_end")["ok"] is False
+    assert events[-1]["steps_log"][0]["ok"] is False
+
+
+def test_stream_yields_between_tools_in_same_batch(tmp_path):
+    (tmp_path / "source.py").write_text("pass\n", encoding="utf-8")
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[
+            {"name": "read_file_lines", "args": {"file_path": "source.py"}, "id": "read"},
+            {"name": "create_or_overwrite_file", "args": {"file_path": "new.py", "content": "pass\n"}, "id": "write"},
+        ]),
+        AIMessage(content="완료"),
+    ])
+    stream = stream_coding_agent([HumanMessage(content="작업")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model)
+    for event in stream:
+        if event["type"] == "tool_end" and event["step"] == 1:
+            break
+    assert not (tmp_path / "new.py").exists()
+    remaining = list(stream)
+    assert (tmp_path / "new.py").exists()
+    assert [step["ok"] for step in remaining[-1]["steps_log"]] == [True, True]
+
+
+def test_pinned_context_is_refreshed_after_write(tmp_path):
+    path = tmp_path / "sample.py"
+    path.write_text("value = 1\n", encoding="utf-8")
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {"file_path": "sample.py", "old_block": "value = 1", "new_block": "value = 2"}, "id": "call1"}]),
+        AIMessage(content="완료"),
+    ])
+    list(stream_coding_agent([HumanMessage(content="수정")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model, pinned_files=["sample.py"]))
+    assert "[고정된 핵심 파일 컨텍스트]" in model.inputs[0][0].content
+    assert "value = 1" in model.inputs[0][0].content
+    assert "value = 2" in model.inputs[1][0].content
+
+
+def test_pinned_context_rejects_escape_and_assets(tmp_path):
+    (tmp_path / "image.png").write_bytes(b"secret")
+    model = FakeModel([AIMessage(content="완료")])
+    list(stream_coding_agent([HumanMessage(content="분석")], tmp_path, "plan", WorkspaceSnapshotManager(tmp_path), model=model, pinned_files=["../outside", "image.png"]))
+    assert "secret" not in model.inputs[0][0].content
+    assert "읽을 수 없음" in model.inputs[0][0].content
+
+
+def test_verification_reports_changes_and_syntax_errors(tmp_path):
+    manager = WorkspaceSnapshotManager(tmp_path)
+    valid = tmp_path / "valid.py"
+    valid.write_text("value = 1\n", encoding="utf-8")
+    manager.capture_before_write(valid)
+    valid.write_text("value = 2\n", encoding="utf-8")
+    manager.capture_before_write("bad.py")
+    (tmp_path / "bad.py").write_text("def broken(:\n", encoding="utf-8")
+    manager.capture_before_write("note.txt")
+    (tmp_path / "note.txt").write_text("hello", encoding="utf-8")
+    modified = manager.get_modified_files()
+    assert modified == ["valid.py", "bad.py", "note.txt"]
+    result = verify_modified_files(tmp_path, modified)
+    assert "✅ 문법 검증 통과: valid.py" in result
+    assert "⚠️ 주의 필요: bad.py" in result
+    assert "note.txt: 문법 검사 대상 아님" in result
+    valid.write_text("value = 1\n", encoding="utf-8")
+    assert "valid.py" not in manager.get_modified_files()
+
+
+def test_act_final_includes_verification(tmp_path):
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "create_or_overwrite_file", "args": {"file_path": "new.py", "content": "pass\n"}, "id": "call1"}]),
+        AIMessage(content="완료"),
+    ])
+    events = list(stream_coding_agent([HumanMessage(content="작성")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert "✅ 문법 검증 통과: new.py" in events[-1]["verification"]
+
+
+def test_coding_and_local_model_presets(monkeypatch):
+    import coding_engine
+
+    calls = []
+    monkeypatch.setattr(coding_engine, "ChatOllama", lambda **kwargs: calls.append(kwargs))
+    coding_engine._make_model("coder:qwen2.5-coder:14b")
+    coding_engine._make_model("ollama:installed-model:latest")
+    assert calls[0]["model"] == "qwen2.5-coder:14b" and calls[0]["temperature"] == 0.1
+    assert calls[1]["model"] == "installed-model:latest" and calls[1]["temperature"] == 0.1
 
 
 def test_plan_binds_only_read_tools(tmp_path):

@@ -7,12 +7,14 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
-from config.settings import DEFAULT_PROFILE, MODEL_PROFILES, PROMPTS_DIR
+from config.settings import CODING_MODEL_CANDIDATES, DEFAULT_PROFILE, MODEL_PROFILES, PROMPTS_DIR
 from tools.coding_workspace import (
     WorkspaceSnapshotManager,
     create_coding_read_tools,
     create_coding_write_tools,
+    is_binary_or_asset,
     resolve_safe_path,
+    verify_modified_files,
 )
 
 
@@ -27,6 +29,7 @@ class CodingState(TypedDict):
     consecutive_failures: int
     failure_details: list[str]
     stopped: bool
+    tool_index: int
 
 
 def _compact_coding_messages(messages: list[BaseMessage], recent_window: int = 6) -> list[BaseMessage]:
@@ -68,9 +71,14 @@ def _failed_tool_result(name: str, result: str) -> bool:
 
 
 def _make_model(profile_key: str):
-    if profile_key not in MODEL_PROFILES:
+    if profile_key.startswith("ollama:") and profile_key.removeprefix("ollama:"):
+        profile = {"name": profile_key.removeprefix("ollama:"), "options": {"temperature": 0.1, "reasoning": False}}
+    elif profile_key.startswith("coder:") and profile_key.removeprefix("coder:") in CODING_MODEL_CANDIDATES:
+        profile = CODING_MODEL_CANDIDATES[profile_key.removeprefix("coder:")]
+    elif profile_key in MODEL_PROFILES:
+        profile = MODEL_PROFILES[profile_key]
+    else:
         raise ValueError(f"Unknown model profile: {profile_key}")
-    profile = MODEL_PROFILES[profile_key]
     options = profile.get("options", {})
     return ChatOllama(
         model=profile["name"], temperature=options.get("temperature", 0.3),
@@ -79,9 +87,9 @@ def _make_model(profile_key: str):
     )
 
 
-def run_coding_agent(
+def _run_graph_events(
     messages: list[BaseMessage], workspace_root: str | Path, phase: Literal["plan", "act"],
-    snapshot_manager: WorkspaceSnapshotManager, profile_key: str = DEFAULT_PROFILE, *, model=None,
+    snapshot_manager: WorkspaceSnapshotManager, profile_key: str = DEFAULT_PROFILE, *, model=None, pinned_files=None,
 ):
     """Yield generated messages and a final event for one workspace-bound graph run."""
     if phase not in ("plan", "act"):
@@ -97,29 +105,48 @@ def run_coding_agent(
     tool_by_name = {item.name: item for item in tools}
 
     def agent_node(state: CodingState):
-        response = runner.invoke([SystemMessage(content=prompt), *_compact_coding_messages(state["messages"])])
-        return {"messages": [response]}
+        sections = []
+        for pinned in pinned_files or []:
+            try:
+                path = resolve_safe_path(root, pinned)
+                if Path(pinned).is_absolute() or not path.is_file() or is_binary_or_asset(path):
+                    raise ValueError("텍스트 파일이 아닙니다")
+                content = tool_by_name["read_file_lines"].invoke({"file_path": pinned, "start_line": 1, "end_line": 200})
+                clipped = content[:20000] + ("\n... (고정 컨텍스트 글자 수 제한)" if len(content) > 20000 else "")
+                sections.append(f"{pinned}:\n{clipped}")
+            except (OSError, UnicodeError, RuntimeError, ValueError, PermissionError) as error:
+                sections.append(f"{pinned}: 읽을 수 없음 ({error})")
+        system_prompt = prompt + ("\n\n[고정된 핵심 파일 컨텍스트]\n" + "\n\n".join(sections) if sections else "")
+        response = runner.invoke([SystemMessage(content=system_prompt), *_compact_coding_messages(state["messages"])])
+        return {"messages": [response], "tool_index": 0}
 
     def tools_node(state: CodingState):
-        outputs = []
         failures = state["consecutive_failures"]
         details = list(state["failure_details"])
-        for call in state["messages"][-1].tool_calls:
-            name = call["name"]
-            if failures >= MAX_FAILURES:
-                result, failed = "[Error] 연속 실패로 도구 실행이 중단되었습니다.", True
-            else:
-                try:
-                    if name not in tool_by_name:
-                        raise PermissionError(f"현재 단계에서 허용되지 않은 도구: {name}")
-                    result = str(tool_by_name[name].invoke(call["args"]))
-                    failed = _failed_tool_result(name, result)
-                except Exception as error:
-                    result, failed = f"[Error] {type(error).__name__}: {error}", True
-                failures = failures + 1 if failed else 0
-                details = (details + [f"{name}: {result}"])[-MAX_FAILURES:] if failed else []
-            outputs.append(ToolMessage(content=result, name=name, tool_call_id=call["id"], status="error" if failed else "success"))
-        return {"messages": outputs, "consecutive_failures": failures, "failure_details": details}
+        assistant = next(message for message in reversed(state["messages"]) if isinstance(message, AIMessage))
+        call = assistant.tool_calls[state["tool_index"]]
+        name = call["name"]
+        if failures >= MAX_FAILURES:
+            result, failed = "[Error] 연속 실패로 도구 실행이 중단되었습니다.", True
+        else:
+            try:
+                if name not in tool_by_name:
+                    raise PermissionError(f"현재 단계에서 허용되지 않은 도구: {name}")
+                result = str(tool_by_name[name].invoke(call["args"]))
+                failed = _failed_tool_result(name, result)
+            except Exception as error:
+                result, failed = f"[Error] {type(error).__name__}: {error}", True
+            failures = failures + 1 if failed else 0
+            details = (details + [f"{name}: {result}"])[-MAX_FAILURES:] if failed else []
+        output = ToolMessage(content=result, name=name, tool_call_id=call["id"], status="error" if failed else "success")
+        return {"messages": [output], "consecutive_failures": failures, "failure_details": details,
+                "tool_index": state["tool_index"] + 1}
+
+    def after_tool(state: CodingState):
+        assistant = next(message for message in reversed(state["messages"]) if isinstance(message, AIMessage))
+        if state["tool_index"] < len(assistant.tool_calls):
+            return "tools"
+        return "breaker" if state["consecutive_failures"] >= MAX_FAILURES else "agent"
 
     def breaker_node(state: CodingState):
         summary = "도구 실행이 연속 3회 실패하여 중단했습니다. 시도 및 실패 원인:\n" + "\n".join(
@@ -133,7 +160,7 @@ def run_coding_agent(
     graph.add_node("breaker", breaker_node)
     graph.add_edge(START, "agent")
     graph.add_conditional_edges("agent", lambda state: "tools" if state["messages"][-1].tool_calls else END)
-    graph.add_conditional_edges("tools", lambda state: "breaker" if state["consecutive_failures"] >= MAX_FAILURES else "agent")
+    graph.add_conditional_edges("tools", after_tool)
     graph.add_edge("breaker", END)
     compiled = graph.compile()
     if phase == "act":
@@ -142,7 +169,7 @@ def run_coding_agent(
     pending_calls = {}
     try:
         for update in compiled.stream(
-            {"messages": list(messages), "consecutive_failures": 0, "failure_details": [], "stopped": False},
+            {"messages": list(messages), "consecutive_failures": 0, "failure_details": [], "stopped": False, "tool_index": 0},
             config={"recursion_limit": 40}, stream_mode="updates",
         ):
             for node, values in update.items():
@@ -162,3 +189,68 @@ def run_coding_agent(
             )}
         yield {"type": "message", "node": "limit", "message": AIMessage(content="실행 단계 수 제한에 도달하여 중단했습니다. 현재까지의 도구 결과와 변경사항을 확인하세요.")}
     yield {"type": "done", "phase": phase, "stopped": stopped}
+
+
+def _tool_detail(name: str, arguments: dict) -> str:
+    path = str(arguments.get("file_path") or arguments.get("sub_dir") or ".")
+    if name == "read_file_lines":
+        return f"{path} ({arguments.get('start_line', 1)}~{arguments.get('end_line', 200)}행)"
+    if name == "replace_in_file":
+        return f"{path} 부분 수정"
+    if name == "create_or_overwrite_file":
+        return f"{path} 파일 작성"
+    if name == "search_in_project":
+        return f"{path}: {arguments.get('query', '')}"
+    return path
+
+
+def stream_coding_agent(
+    messages: list[BaseMessage], workspace_root: str | Path, phase: Literal["plan", "act"],
+    snapshot_manager: WorkspaceSnapshotManager, profile_key: str = DEFAULT_PROFILE, *, model=None, pinned_files=None,
+):
+    steps = []
+    calls = {}
+    content = ""
+    final_message = None
+    final_node = None
+    for event in _run_graph_events(messages, workspace_root, phase, snapshot_manager, profile_key, model=model, pinned_files=pinned_files):
+        if event["type"] == "done":
+            verification = verify_modified_files(workspace_root, snapshot_manager.get_modified_files()) if phase == "act" else ""
+            yield {"type": "final", "content": content, "steps_log": [dict(step) for step in steps],
+                 "stopped": event["stopped"], "phase": phase, "message": final_message, "node": final_node,
+                 "verification": verification}
+            return
+        message = event["message"]
+        if isinstance(message, AIMessage):
+            if not message.tool_calls:
+                final_message = message
+                final_node = event["node"]
+                content = message.content if isinstance(message.content, str) else str(message.content)
+            for index, call in enumerate(message.tool_calls):
+                step = {"step": len(steps) + 1, "tool": call["name"],
+                        "detail": _tool_detail(call["name"], call["args"]), "ok": None, "summary": ""}
+                steps.append(step)
+                calls[call["id"]] = step
+                start = {"type": "tool_start", "step": step["step"], "tool": step["tool"], "detail": step["detail"]}
+                if index == 0:
+                    start.update(message=message, node=event["node"])
+                yield start
+        elif isinstance(message, ToolMessage):
+            step = calls.pop(message.tool_call_id, None)
+            if step is not None:
+                result = str(message.content)
+                step["ok"] = message.status != "error" and not _failed_tool_result(step["tool"], result)
+                step["summary"] = result.splitlines()[0] if result.splitlines() else ""
+                yield {"type": "tool_end", "step": step["step"], "tool": step["tool"],
+                      "ok": step["ok"], "summary": step["summary"], "message": message, "node": event["node"]}
+
+
+def run_coding_agent(
+    messages: list[BaseMessage], workspace_root: str | Path, phase: Literal["plan", "act"],
+    snapshot_manager: WorkspaceSnapshotManager, profile_key: str = DEFAULT_PROFILE, *, model=None, pinned_files=None,
+):
+    for event in stream_coding_agent(messages, workspace_root, phase, snapshot_manager, profile_key, model=model, pinned_files=pinned_files):
+        if event.get("message") is not None:
+            yield {"type": "message", "node": event["node"], "message": event["message"]}
+        if event["type"] == "final":
+            yield {"type": "done", "phase": phase, "stopped": event["stopped"]}
