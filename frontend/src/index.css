@@ -1,0 +1,23 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --color-canvas: #f8fafc;
+  --color-rail: #f1f5f9;
+  --color-line: #e2e8f0;
+  --color-arc: #0284c7;
+  --color-arc-light: #38bdf8;
+  --color-stark: #f59e0b;
+  --color-stark-soft: #fef3c7;
+  --color-stop: #dc2626;
+  --font-sans: 'DM Sans', 'Noto Sans KR', sans-serif;
+}
+
+:root { color: #263545; background: #f8fafc; font-family: var(--font-sans); font-size: 14px; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button, input, textarea, select { font: inherit; }
+button:not(:disabled) { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+textarea { resize: none; }

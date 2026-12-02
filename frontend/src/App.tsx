@@ -1,0 +1,24 @@
+import { useState } from 'react'
+import { ChatWorkspace } from './components/chat/ChatWorkspace'
+import { CodingWorkspace } from './components/coding/CodingWorkspace'
+import { NavigationRail } from './components/layout/NavigationRail'
+import { useOllamaHealth } from './hooks/useOllamaHealth'
+
+export default function App() {
+  const [mode, setMode] = useState<'chat' | 'code'>('chat')
+  const [visitedCode, setVisitedCode] = useState(false)
+  const health = useOllamaHealth(10000)
+
+  function changeMode(next: 'chat' | 'code') {
+    if (next === 'code') setVisitedCode(true)
+    setMode(next)
+  }
+
+  return <div className="flex h-dvh min-h-[420px] overflow-hidden bg-canvas">
+    <NavigationRail mode={mode} onModeChange={changeMode} health={health} />
+    <div className="min-w-0 flex-1 overflow-hidden">
+      <div hidden={mode !== 'chat'} className="h-full"><ChatWorkspace health={health} /></div>
+      {visitedCode && <div hidden={mode !== 'code'} className="h-full"><CodingWorkspace health={health} /></div>}
+    </div>
+  </div>
+}

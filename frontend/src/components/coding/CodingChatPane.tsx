@@ -1,0 +1,148 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent, KeyboardEvent } from 'react'
+import { CheckCircle2, ChevronDown, CircleStop, FileCode2, LoaderCircle, Menu, PanelRight, Send, XCircle } from 'lucide-react'
+import type { CodingFinal } from '../../hooks/useCodingAgentStream'
+import type { CodingStep, CodingTask, JsonValue, WorkflowMode } from '../../types'
+import { ArcReactor } from '../layout/NavigationRail'
+import { MarkdownRenderer } from '../common/MarkdownRenderer'
+
+export interface CodingChatPaneProps {
+  task: CodingTask | undefined
+  isRunning: boolean
+  stepsLog: CodingStep[]
+  livePrompt: string | null
+  finalResponse: CodingFinal | null
+  openFile: string | null
+  busy: boolean
+  onRun: (prompt: string, phase: 'plan' | 'act', approvePlan: boolean) => void
+  onCancel: () => void
+  onWorkflowChange: (mode: WorkflowMode) => void
+  onOpenSidebar: () => void
+  onOpenViewer: () => void
+  viewerOpen: boolean
+}
+
+interface StepTimelineCardProps {
+  steps: CodingStep[]
+  isRunning?: boolean
+  stopped?: boolean
+}
+
+export function StepTimelineCard({ steps, isRunning = false, stopped = false }: StepTimelineCardProps) {
+  if (!Array.isArray(steps) || steps.length === 0) return null
+
+  return <details aria-label="실행 단계" open={isRunning || undefined} className="rounded-md border border-line bg-slate-50 text-sm">
+    <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 font-semibold text-slate-700">{isRunning ? <LoaderCircle size={16} className="animate-spin text-arc" /> : <CheckCircle2 size={16} className={stopped ? 'text-amber-600' : 'text-emerald-600'} />} {isRunning ? '작업 실행 중' : stopped ? '작업 중단' : '작업 완료'} ({steps.length}단계 실행)</summary>
+    <div className="space-y-1 border-t border-line p-2">
+    {steps.map((step, index) => {
+      const active = step.ok === null && isRunning && !stopped
+      const interrupted = step.ok === null && !active
+      const status = active ? '진행 중' : interrupted ? '중단됨' : step.ok ? '완료' : '실패'
+      const Icon = active ? LoaderCircle : interrupted ? CircleStop : step.ok ? CheckCircle2 : XCircle
+      const color = active ? 'text-arc' : interrupted ? 'text-amber-600' : step.ok ? 'text-emerald-600' : 'text-red-600'
+      return <details key={`${step.step}-${index}`} className="group rounded-md border border-line bg-slate-50 text-sm">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 marker:content-none">
+          <Icon size={16} aria-hidden="true" className={`shrink-0 ${color} ${active ? 'animate-spin' : ''}`} />
+          <span className="min-w-0 flex-1 break-all font-medium text-slate-700">{step.step}. {step.tool}</span>
+          <span className={`shrink-0 text-xs ${color}`}>{status}</span>
+          <ChevronDown size={15} aria-hidden="true" className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+        </summary>
+        {(step.detail || step.summary) && <div className="space-y-2 border-t border-line px-3 py-2 text-xs text-slate-600">
+          {step.detail && <div className="whitespace-pre-wrap break-words">{step.detail}</div>}
+          {step.summary && <div className="whitespace-pre-wrap break-words">{step.summary}</div>}
+        </div>}
+      </details>
+    })}
+    </div>
+  </details>
+}
+
+function messageText(content: JsonValue): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.flatMap(block => {
+    if (typeof block === 'string') return [block]
+    if (block && typeof block === 'object' && !Array.isArray(block) && block.type === 'text' && typeof block.text === 'string') return [block.text]
+    return []
+  }).join('\n')
+}
+
+function MessageBubble({ role, content, steps }: { role: 'user' | 'assistant'; content: string; steps?: CodingStep[] }) {
+  const isUser = role === 'user'
+  if (!content && (!Array.isArray(steps) || steps.length === 0)) return null
+  return <div className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
+    {!isUser && <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-arc"><ArcReactor className="h-5 w-5" /></div>}
+    <div className="min-w-0 max-w-[90%] space-y-2 sm:max-w-3xl">
+      <div className={`text-[11px] font-semibold ${isUser ? 'text-right text-slate-400' : 'text-slate-700'}`}>{isUser ? '나' : 'J.A.R.V.I.S.'}</div>
+      {content && <div className={`break-words rounded-md border px-4 py-3 text-sm leading-6 ${isUser ? 'border-sky-200 bg-sky-50 text-slate-900' : 'border-line bg-white text-slate-800'}`}>{isUser ? <div className="whitespace-pre-wrap">{content}</div> : <MarkdownRenderer content={content} />}</div>}
+      {steps && <StepTimelineCard steps={steps} />}
+    </div>
+  </div>
+}
+
+export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenSidebar, onOpenViewer, viewerOpen }: CodingChatPaneProps) {
+  const [draft, setDraft] = useState('')
+  const blocked = busy || isRunning
+
+  useEffect(() => { setDraft('') }, [task?.id])
+
+  function send(event?: FormEvent) {
+    event?.preventDefault()
+    const prompt = draft.trim()
+    if (!task || !prompt || blocked) return
+    onRun(prompt, task.workflow_mode === 'auto_act' ? 'act' : 'plan', false)
+    setDraft('')
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+      event.preventDefault()
+      send()
+    }
+  }
+
+  const messages = Array.isArray(task?.messages) ? task.messages.filter(message => message.role === 'user' || message.role === 'assistant') : []
+  const hasLive = Boolean(livePrompt || stepsLog.length || finalResponse || isRunning)
+
+  return <section aria-label="코딩 대화" className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
+    <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-line bg-white px-3 sm:px-5">
+      <button type="button" title="작업 목록 열기" aria-label="작업 목록 열기" onClick={onOpenSidebar} className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><Menu size={19} /></button>
+      <div className="min-w-0 flex-1">
+        <h1 className="truncate text-sm font-semibold text-slate-800">{task?.title || '코딩 워크스페이스'}</h1>
+        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><span className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-sky-500' : task ? 'bg-emerald-500' : 'bg-slate-300'}`} />{isRunning ? '실행 중' : task?.pending_plan ? '계획 승인 대기' : task?.messages.length ? '완료' : task ? '대기 중' : '작업 없음'}</div>
+      </div>
+      {openFile && <button type="button" title={openFile} aria-label={`파일 보기: ${openFile}`} onClick={onOpenViewer} className="flex max-w-24 min-w-0 items-center gap-1.5 rounded-md border border-line bg-slate-50 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100 sm:max-w-48"><FileCode2 size={14} className="shrink-0" /><span className="truncate">{openFile}</span></button>}
+      <button type="button" title={viewerOpen ? '파일 뷰어 닫기' : '파일 뷰어 열기'} aria-label={viewerOpen ? '파일 뷰어 닫기' : '파일 뷰어 열기'} aria-pressed={viewerOpen} onClick={onOpenViewer} className={`rounded-md p-2 ${viewerOpen ? 'bg-sky-50 text-arc' : 'text-slate-500 hover:bg-slate-100'}`}><PanelRight size={19} /></button>
+    </header>
+
+    {!task ? <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><p className="text-sm">워크스페이스와 작업을 선택해 주세요.</p><button type="button" onClick={onOpenSidebar} title="작업 목록 열기" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">작업 목록 열기</button></div> : <>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" aria-live="polite">
+        <div className="mx-auto max-w-4xl space-y-6">
+          {messages.length === 0 && !hasLive && <div className="py-16 text-center text-sm text-slate-400">새 작업을 시작해 보세요.</div>}
+          {messages.map((message, index) => message.role === 'user' || message.role === 'assistant' ? <MessageBubble key={index} role={message.role} content={messageText(message.content)} steps={message.steps_log} /> : null)}
+          {livePrompt && <MessageBubble role="user" content={livePrompt} />}
+          {(isRunning || stepsLog.length > 0 || finalResponse) && <div className="flex gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-arc"><ArcReactor className="h-5 w-5" /></div>
+            <div className="min-w-0 w-full max-w-3xl space-y-2"><div className="text-[11px] font-semibold text-slate-700">J.A.R.V.I.S.</div>
+              <StepTimelineCard steps={stepsLog} isRunning={isRunning && !finalResponse} stopped={finalResponse?.stopped} />
+              {isRunning && !finalResponse && stepsLog.length === 0 && <div className="flex items-center gap-2 text-sm text-slate-500"><LoaderCircle size={16} className="animate-spin text-arc" />실행 중</div>}
+              {finalResponse && <div className="space-y-2 rounded-md border border-line bg-white px-4 py-3 text-sm leading-6 text-slate-800">{finalResponse.stopped && <div className="font-medium text-amber-700">실행 중단됨</div>}<MarkdownRenderer content={finalResponse.content} />{finalResponse.verification && <div className="whitespace-pre-wrap break-words border-t border-line pt-2 text-xs text-slate-600">{finalResponse.verification}</div>}</div>}
+            </div>
+          </div>}
+          {task.pending_plan && <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3"><div className="text-sm font-semibold text-amber-900">계획 승인 대기</div><MarkdownRenderer content={task.pending_plan} /><button type="button" title="계획을 승인하고 실행" disabled={blocked} onClick={() => onRun('위 계획을 승인합니다. 계획에 따라 코드를 수정해 주세요.', 'act', true)} className="mt-2 rounded-md bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50">계획 승인 및 실행</button></div>}
+        </div>
+      </div>
+      <form onSubmit={send} className="shrink-0 border-t border-line bg-white px-4 py-3 sm:px-6">
+        <div className="mx-auto max-w-4xl">
+          <label htmlFor="coding-prompt" className="sr-only">작업 메시지</label>
+          <textarea id="coding-prompt" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={handleKeyDown} disabled={blocked} placeholder="작업을 입력하세요" rows={3} className="block w-full rounded-md border border-line bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 disabled:opacity-50" />
+          <div className="mt-2 flex items-center gap-2"><label htmlFor="coding-workflow" className="sr-only">워크플로 모드</label><select id="coding-workflow" value={task.workflow_mode} disabled={blocked} onChange={event => onWorkflowChange(event.target.value as WorkflowMode)} className="min-w-0 rounded-md border border-line bg-white px-2 py-1.5 text-xs text-slate-600 disabled:opacity-50"><option value="plan_act">Plan → Act</option><option value="auto_act">Act</option></select>{openFile && <button type="button" title={openFile} onClick={onOpenViewer} className="flex min-w-0 max-w-40 items-center gap-1 truncate rounded bg-slate-100 px-2 py-1.5 text-xs text-slate-600"><FileCode2 size={13} className="shrink-0" /><span className="truncate">{openFile}</span></button>}<div className="flex-1" />
+            {isRunning ? <button type="button" title="실행 중단" aria-label="실행 중단" onClick={onCancel} className="flex h-9 w-9 items-center justify-center rounded-md bg-stop text-white hover:bg-red-700"><CircleStop size={19} /></button> : <button type="submit" title="메시지 전송" aria-label="메시지 전송" disabled={blocked || !draft.trim()} className="flex h-9 w-9 items-center justify-center rounded-md bg-stark text-slate-900 hover:bg-amber-500 disabled:opacity-50"><Send size={17} /></button>}
+          </div>
+        </div>
+      </form>
+    </>}
+  </section>
+}
+
+export default CodingChatPane

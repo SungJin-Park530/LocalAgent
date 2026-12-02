@@ -1,0 +1,216 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, ToolMessage
+
+import coding_manager
+import room_manager
+from backend.main import app
+from backend.routers import chat, coding, system
+from backend.runtime import cancellation_registry
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(coding_manager, "DATA_DIR", str(tmp_path / "data"))
+    room_path = str(tmp_path / "data" / "rooms.json")
+    load_rooms = room_manager.load_room_state
+    save_rooms = room_manager.save_room_state
+    monkeypatch.setattr(room_manager, "load_room_state", lambda: load_rooms(room_path))
+    monkeypatch.setattr(room_manager, "save_room_state", lambda rooms, active: save_rooms(rooms, active, room_path))
+    monkeypatch.setattr(chat, "delete_room_checkpoint", lambda thread_id: None)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def create_workspace(client, tmp_path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    response = client.post("/api/coding/workspaces", json={"root_path": str(root)})
+    assert response.status_code == 201
+    return root, response.json()["id"]
+
+
+def parse_events(response):
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+def test_ollama_status_schema(client, monkeypatch):
+    monkeypatch.setattr(system, "check_ollama_status", lambda: {"connected": False, "message": "offline", "models": []})
+    response = client.get("/api/system/ollama-status")
+    assert response.status_code == 200
+    assert response.json() == {"connected": False, "message": "offline", "models": []}
+
+
+def test_system_actions_and_cors(client, monkeypatch):
+    monkeypatch.setattr(system, "start_ollama_background", lambda: {"status": "starting", "message": "requested", "models": []})
+    monkeypatch.setattr(system, "_pick_folder", lambda: None)
+    assert client.post("/api/system/ollama-start").json()["status"] == "starting"
+    assert client.post("/api/system/pick-folder").json() == {"path": None}
+    response = client.options("/api/coding/state", headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"})
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_workspace_task_file_diff_and_undo(client, tmp_path):
+    root, workspace_id = create_workspace(client, tmp_path)
+    original = "value = 1\n"
+    (root / "example.py").write_bytes(original.encode("utf-8"))
+    prefix = f"/api/coding/workspaces/{workspace_id}"
+    response = client.post(f"{prefix}/tasks", json={"title": "Initial"})
+    assert response.status_code == 201
+    task_id = response.json()["id"]
+    response = client.patch(f"{prefix}/tasks/{task_id}", json={"title": "Updated", "pinned_files": ["example.py"], "workflow_mode": "auto_act", "selected_model": "gemma4:12b"})
+    assert response.status_code == 200
+    assert response.json()["title"] == "Updated"
+    assert client.get(f"{prefix}/tree").status_code == 200
+    assert client.get(f"{prefix}/file", params={"path": "example.py"}).json()["content"] == original
+    assert client.get(f"{prefix}/file", params={"path": "../secret"}).status_code == 400
+    assert client.put(f"{prefix}/file", json={"path": "image.png", "content": "text"}).status_code == 400
+    assert client.put(f"{prefix}/file", json={"path": "example.py", "content": "def broken(:\n"}).status_code == 400
+    assert (root / "example.py").read_text(encoding="utf-8") == original
+    response = client.put(f"{prefix}/file", json={"path": "example.py", "content": "value = 2\n"})
+    assert response.status_code == 200
+    diff = client.get(f"{prefix}/diff").json()
+    assert "-value = 1" in diff["unified_diff"]
+    assert diff["files"] == [{"file_path": "example.py", "original": original, "modified": "value = 2\n"}]
+    assert client.post(f"{prefix}/undo").json()["restored"] == ["example.py"]
+    assert (root / "example.py").read_text(encoding="utf-8") == original
+    assert client.delete(f"{prefix}/tasks/{task_id}").status_code == 200
+    assert client.delete(prefix).status_code == 200
+
+
+def test_coding_sse_serializes_messages_and_persists_plan(client, tmp_path, monkeypatch):
+    _, workspace_id = create_workspace(client, tmp_path)
+    task_id = client.post(f"/api/coding/workspaces/{workspace_id}/tasks", json={}).json()["id"]
+    call = AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "a.py"}, "id": "call-1"}])
+    result = ToolMessage(content="file contents", name="read_file_lines", tool_call_id="call-1")
+    final = AIMessage(content="A plan")
+
+    def fake_agent(*args, **kwargs):
+        yield {"type": "tool_start", "step": 1, "tool": "read_file_lines", "detail": "a.py", "message": call, "node": "agent"}
+        yield {"type": "tool_end", "step": 1, "tool": "read_file_lines", "ok": True, "summary": "file contents", "message": result, "node": "tools"}
+        yield {"type": "final", "content": "A plan", "steps_log": [{"step": 1, "tool": "read_file_lines", "ok": True}], "stopped": False, "message": final, "node": "agent"}
+
+    monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
+    response = client.post(f"/api/coding/workspaces/{workspace_id}/tasks/{task_id}/run", json={"prompt": "Plan", "phase": "plan"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = parse_events(response)
+    assert [event["type"] for event in events] == ["tool_start", "tool_end", "final"]
+    assert events[0]["payload"]["message"]["type"] == "ai"
+    assert events[1]["payload"]["message"]["type"] == "tool"
+    task = client.get("/api/coding/state").json()["workspaces"][workspace_id]["tasks"][task_id]
+    assert task["pending_plan"] == "A plan"
+    assert task["messages"][-1]["steps_log"][0]["ok"] is True
+
+
+def test_coding_cancel_closes_pending_tools_and_releases_runtime(client, tmp_path, monkeypatch):
+    _, workspace_id = create_workspace(client, tmp_path)
+    task_id = client.post(f"/api/coding/workspaces/{workspace_id}/tasks", json={}).json()["id"]
+    call = AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {}, "id": "call-1"}])
+
+    def fake_agent(*args, **kwargs):
+        cancellation_registry.get("coding:" + task_id).set()
+        yield {"type": "tool_start", "step": 1, "tool": "read_file_lines", "message": call}
+
+    monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
+    response = client.post(f"/api/coding/workspaces/{workspace_id}/tasks/{task_id}/run", json={"prompt": "Work", "phase": "act"})
+    assert [event["type"] for event in parse_events(response)] == ["cancelled"]
+    task = client.get("/api/coding/state").json()["workspaces"][workspace_id]["tasks"][task_id]
+    assert task["messages"][-2]["message"]["type"] == "tool"
+    assert task["messages"][-2]["message"]["data"]["status"] == "error"
+    assert cancellation_registry.get("coding:" + task_id) is None
+    assert client.get(f"/api/coding/workspaces/{workspace_id}/diff").status_code == 200
+
+
+def test_cancel_endpoint_interrupts_inflight_run(client, tmp_path, monkeypatch):
+    _, workspace_id = create_workspace(client, tmp_path)
+    prefix = f"/api/coding/workspaces/{workspace_id}"
+    task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
+    entered, resume = Event(), Event()
+    call = AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {}, "id": "call-1"}])
+
+    def fake_agent(*args, **kwargs):
+        yield {"type": "tool_start", "step": 1, "tool": "read_file_lines", "message": call}
+        entered.set()
+        assert resume.wait(5)
+        yield {"type": "tool_end", "step": 1, "tool": "read_file_lines", "ok": True,
+               "summary": "done", "message": ToolMessage(content="done", name="read_file_lines", tool_call_id="call-1")}
+
+    monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(client.post, f"{prefix}/tasks/{task_id}/run", json={"prompt": "Work", "phase": "act"})
+        try:
+            assert entered.wait(5)
+            assert client.post(f"/api/coding/tasks/{task_id}/cancel").json()["cancel_requested"] is True
+            assert client.post(f"{prefix}/undo").status_code == 409
+        finally:
+            resume.set()
+        response = future.result(timeout=10)
+    assert [event["type"] for event in parse_events(response)] == ["tool_start", "cancelled"]
+    task = client.get("/api/coding/state").json()["workspaces"][workspace_id]["tasks"][task_id]
+    assert task["messages"][-2]["message"]["type"] == "tool"
+    assert task["messages"][-1]["steps_log"][0]["ok"] is True
+    assert cancellation_registry.get("coding:" + task_id) is None
+
+
+def test_coding_stream_error_and_unstarted_close(client, tmp_path, monkeypatch):
+    _, workspace_id = create_workspace(client, tmp_path)
+    prefix = f"/api/coding/workspaces/{workspace_id}"
+    task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
+
+    def fake_agent(*args, **kwargs):
+        raise RuntimeError("model unavailable")
+        yield
+
+    monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
+    response = client.post(f"{prefix}/tasks/{task_id}/run", json={"prompt": "Work", "phase": "plan"})
+    assert parse_events(response)[0]["type"] == "error"
+    stream_response = coding.run_task(workspace_id, task_id, coding.RunRequest(prompt="Again", phase="plan"))
+    stream_response.stream.close()
+    task = client.get("/api/coding/state").json()["workspaces"][workspace_id]["tasks"][task_id]
+    assert task["messages"][-1]["content"] == "[Execution interrupted]"
+    assert cancellation_registry.get("coding:" + task_id) is None
+    assert client.get(f"{prefix}/diff").status_code == 200
+
+
+def test_chat_crud_and_stream(client, monkeypatch):
+    response = client.post("/api/chat/rooms", json={"name": "Test", "selected_tools": []})
+    assert response.status_code == 201
+    room_id = response.json()["room_id"]
+    assert client.patch(f"/api/chat/rooms/{room_id}", json={"name": "Renamed"}).json()["name"] == "Renamed"
+    monkeypatch.setattr(chat, "run_agent_engine", lambda **kwargs: iter([{"type": "text", "content": "Hello"}]))
+    response = client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "Hi"})
+    assert [event["type"] for event in parse_events(response)] == ["text", "done"]
+    room = client.get(f"/api/chat/rooms/{room_id}").json()
+    assert room["messages"][-1]["blocks"] == [{"type": "text", "content": "Hello"}]
+    assert client.delete(f"/api/chat/rooms/{room_id}").status_code == 200
+
+
+def test_chat_cancel_persists_partial_reply(client, monkeypatch):
+    room_id = client.post("/api/chat/rooms", json={"name": "Test"}).json()["room_id"]
+    entered, resume = Event(), Event()
+
+    def fake_agent(**kwargs):
+        yield {"type": "text", "content": "partial"}
+        entered.set()
+        assert resume.wait(5)
+        yield {"type": "text", "content": " result"}
+
+    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(client.post, f"/api/chat/rooms/{room_id}/stream", json={"message": "Hi"})
+        try:
+            assert entered.wait(5)
+            assert client.post(f"/api/chat/rooms/{room_id}/cancel").status_code == 200
+            assert client.patch(f"/api/chat/rooms/{room_id}", json={"name": "Busy"}).status_code == 409
+        finally:
+            resume.set()
+        response = future.result(timeout=10)
+    assert parse_events(response)[-1]["type"] == "cancelled"
+    room = client.get(f"/api/chat/rooms/{room_id}").json()
+    assert room["messages"][-1]["blocks"] == [{"type": "text", "content": "partial result"}]
+    assert cancellation_registry.get("chat:" + room_id) is None

@@ -36,6 +36,7 @@ legacy/
 !legacy/
 legacy/*
 !legacy/agent.py
+!legacy/streamlit_ui/
 search_result/
 prompts/custom/*
 
