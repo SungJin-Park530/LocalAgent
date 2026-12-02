@@ -1,23 +1,23 @@
 # Local Agent: 로컬 LLM 기반 작업 에이전트
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![React](https://img.shields.io/badge/React-TypeScript-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Ollama](https://img.shields.io/badge/Ollama-Local_LLM-000000?logo=ollama&logoColor=white)](https://ollama.com/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Orchestration-1C3C3C)](https://langchain-ai.github.io/langgraph/)
-[![LangChain](https://img.shields.io/badge/LangChain-Core-1C3C3C)](https://www.langchain.com/)
 [![SQLite](https://img.shields.io/badge/SQLite-Checkpoints-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 
-Ollama 로컬 모델과 LangGraph를 기반으로 일반 대화와 코딩 워크스페이스, 파일 작업, 시간·날씨 조회, 웹·쇼핑 검색 및 Chrome 방문 기록 조회를 제공하는 Streamlit 애플리케이션입니다. 일반 대화는 CPU 임베딩 라우터가 의도를 분류하고, 코딩 모드는 사용자가 지정한 프로젝트 폴더 안에서 코드를 탐색하고 수정합니다.
+Ollama 로컬 모델과 LangGraph를 기반으로 일반 대화 비서와 코딩 워크스페이스를 제공하는 로컬 웹 애플리케이션입니다. FastAPI 백엔드와 React(TypeScript) 프론트엔드로 분리된 아키텍처 위에서 동작하며, 일반 대화는 CPU 임베딩 라우터가 의도를 분류하고 코딩 모드는 지정한 프로젝트 폴더 안에서 코드를 탐색·분석·수정합니다.
 
-메인 모델 추론과 파일 처리는 로컬에서 수행합니다. 시맨틱 라우터는 최초 실행 시 임베딩 모델을 내려받을 수 있으며, 웹·쇼핑 검색과 날씨 조회에는 네트워크 연결이 필요합니다.
+메인 모델 추론과 파일 처리는 모두 로컬 환경에서 수행됩니다. 시맨틱 라우터는 최초 실행 시 임베딩 모델을 내려받을 수 있으며, 웹·쇼핑 검색과 날씨 조회에는 네트워크 연결이 필요합니다.
 
-또한 지속적으로 개발 및 업데이트되고 있으므로, 리드미 내용이 추가적으로 업데이트 되는것을 확인해주세요.
+> **참고**: 본 프로젝트는 초기 경량 프로토타이핑을 위해 **Streamlit** 단일 구조로 출발했으나, 워크스페이스 분할 뷰·코드 Diff·실시간 스트리밍 제어를 고도화하기 위해 **FastAPI + React/TypeScript** 구조로 전환되었습니다. (기존 Streamlit UI 코드는 `legacy/` 디렉터리에 보존되어 있습니다.)
 
 ## 누가 개발했나요?
 
 <table>
   <tr>
-    <td><a href="https://sungjin-park530.github.io/web_portfolio/"><img src = "https://res.cloudinary.com/vrp8ghjs/image/upload/v1795673336/doc.png"></a></td>
+    <td><a href="https://sungjin-park530.github.io/web_portfolio/"><img src="https://res.cloudinary.com/vrp8ghjs/image/upload/v1795673336/doc.png"></a></td>
     <td>저 '박성진'이 기획부터 개발까지 모두 담당했습니다. </br> 좌측 이미지를 클릭하시면 <b>포트폴리오 페이지</b>로 이동합니다! </td>
   </tr>
 </table>
@@ -42,43 +42,52 @@ Local Agent<br>
 <a id="quick-usage"></a>
 ## 빠른 사용
 
-```bash
-streamlit run app.py
+백엔드 API 서버와 프론트엔드 개발 서버를 각각 실행한 뒤 브라우저에서 `http://localhost:5173`으로 접속합니다.
+
+```powershell
+# 1. 백엔드 실행 (가상환경 활성화 상태)
+uvicorn backend.main:app --reload --port 8000
+
+# 2. 프론트엔드 실행 (새 터미널)
+cd frontend
+npm run dev
 ```
-환경 설정이 끝난 뒤 프로젝트 루트에서 `streamlit run app.py`를 실행합니다.
 
-- 채팅 에이전트
-    1. 사이드바에서 **일반 채팅**를 선택합니다.
-    2. 채팅방의 페르소나와 도구 그룹을 지정합니다.
-    3. 원하는 작업을 지시하고 결과 보고를 받습니다.
+- **일반 채팅 모드 (`Chat`)**
+  1. 좌측 내비게이션 레일에서 **Chat**을 선택하고 아크 리액터 헬스체크로 Ollama 서버 활성 상태를 확인합니다.
+  2. 채팅방을 생성한 뒤 페르소나와 활성화할 도구 그룹(`files`, `browser`, `web`)을 지정합니다.
+  3. 작업을 지시하고 마크다운으로 정리된 결과 보고를 받습니다.
+- **코딩 워크스페이스 (`Code`)**
+  1. 좌측 내비게이션 레일에서 **Code**를 선택합니다.
+  2. 워크스페이스 설정 팝오버(`⚙️`)에서 로컬 프로젝트 폴더, 코더 모델, 워크플로우(`Plan → Act` 또는 `Act`)를 지정합니다.
+  3. **Plan → Act**는 수립된 계획을 검토·승인한 뒤 수정이 실행되며, **Act**는 즉시 탐색과 수정을 수행합니다.
+  4. 중앙 타임라인과 우측 분할 **코드/Diff 뷰어**에서 변경 내역을 검토하고 필요 시 `Undo`로 되돌립니다.
 
-- 코딩 에이전트
-    1. 사이드바에서 **코딩 모드**를 선택합니다.
-    2. 작업 프로젝트 폴더와 코딩 모델, 워크플로를 지정합니다.
-    3. **계획 먼저 수립**은 계획을 검토한 뒤 승인 버튼으로 수정을 시작하고, **즉시 수정 실행**은 요청을 바로 수행합니다.
-    4. 작업 결과 코드와 보고를 받습니다.
+---
 
 <a id="key-features"></a>
 ## 주요 특징
 
-- **CPU 시맨틱 라우팅**: `jinaai/jina-embeddings-v3` 임베딩과 `config/intent_routes.py` 앵커 매칭으로 요청 의도를 분류합니다. 별도 라우터 LLM을 실행하지 않아 GPU 메모리에서 모델을 교체하지 않습니다.
-- **도구 사전 점검**: 비활성화된 파일·브라우저·웹 도구가 필요한 요청은 `preflight_node`에서 메인 LLM 호출 전에 안내합니다.
-- **Smart Pass**: 검색 조건이나 대상에 대한 단서가 있으면 도구를 바로 호출하고, 작업 단서가 전혀 없을 때만 필요한 조건을 질문합니다.
-- **방별 도구와 프롬프트**: Streamlit에서 페르소나 및 도구 그룹을 선택하고 LangGraph에서 해당 도구만 연결합니다.
-- **컨텍스트 관리**: 방별 SQLite 체크포인트를 사용하며, 오래된 대화는 현재 선택한 메인 모델로 요약합니다.
-- **코딩 워크스페이스**: 지정한 프로젝트를 읽고 검색한 뒤 코드를 수정합니다. Plan → Act 승인 흐름, 자동 수정 흐름, 현재 턴 diff 확인 및 되돌리기를 제공합니다.
+- **프론트-백 분리 아키텍처**: FastAPI(REST + SSE 스트리밍)와 React + TypeScript(Tailwind CSS)로 UI와 에이전트 코어를 완전히 분리했습니다.
+- **Ollama 헬스체크 & 백그라운드 제어**: 무거운 모델을 로드하기 전 로컬 Ollama 데몬 생존 여부와 VRAM 활성 모델을 확인하며, 오프라인 시 UI에서 즉시 백그라운드 실행을 트리거할 수 있습니다.
+- **CPU 시맨틱 라우팅**: `jinaai/jina-embeddings-v3` 임베딩과 앵커 문장 매칭으로 요청 의도를 분류해 GPU VRAM의 메인 모델을 교체하지 않습니다.
+- **도구 사전 점검 & Smart Pass**: 비활성화된 도구가 필요한 요청은 `preflight_node`가 모델 호출 전에 먼저 안내하며, 작업 단서가 충분하면 되묻지 않고 즉시 도구를 실행합니다.
+- **샌드박스 코딩 에이전트**: 지정된 워크스페이스 경로 바깥 접근을 차단(`Path Jail`)하고, Python 저장 전/후 AST 구문 검증, 빈손 종료(Zero-Write) 방지 가드, 턴 단위 스냅샷 `Undo` 및 라인별 `Diff` 비교를 제공합니다.
+
+---
 
 <a id="tech-stack"></a>
 ## 기술 스택
 
 | 구분 | 기술 |
 |---|---|
-| 언어 및 UI | Python 3.10+, Streamlit |
-| 에이전트 오케스트레이션 | LangGraph |
-| 모델 통합 및 서빙 | LangChain Core, `langchain-ollama`, Ollama |
-| 시맨틱 라우팅 | Sentence Transformers, `jinaai/jina-embeddings-v3`, CPU |
-| 웹 수집 | HTTPX, Beautiful Soup |
-| 대화 상태 | SQLite, LangGraph SQLite Checkpointer |
+| **Backend & API** | Python 3.10+, FastAPI, Uvicorn, Server-Sent Events (SSE) |
+| **Frontend UI** | React, TypeScript, Vite, Tailwind CSS, `react-markdown` |
+| **Agent Orchestration** | LangGraph, LangChain Core, `langchain-ollama`, Ollama |
+| **Semantic Routing** | Sentence Transformers, `jinaai/jina-embeddings-v3` (CPU) |
+| **Data & Persistence** | SQLite (LangGraph Checkpointer), JSON Session Store, HTTPX, Beautiful Soup |
+
+*(참고: 초기 프로토타입 UI 프레임워크였던 `streamlit`은 본 코어에서 제거되었으며, 관련 레거시 코드는 `legacy/`에 보관되어 있습니다.)*
 
 ---
 
@@ -87,73 +96,83 @@ streamlit run app.py
 
 ```mermaid
 flowchart TB
-    UI[app.py<br/>Streamlit UI] --> MODE{모드 선택}
-    MODE --> ENG[engine.py<br/>대화 LangGraph]
-    MODE --> CENG[coding_engine.py<br/>코딩 LangGraph]
+    FE[frontend/<br/>React + TypeScript UI] <-->|REST API & SSE| BE[backend/<br/>FastAPI 서버 & 런타임]
+    BE --> MODE{모드 라우팅}
+    MODE --> ENG[engine.py<br/>일반 대화 LangGraph]
+    MODE --> CENG[coding_engine.py<br/>코딩 모드 LangGraph]
+
     ENG --> ROUTER[router_semantic.py<br/>CPU 임베딩 라우터]
-    ROUTER --> EMBED[jinaai/jina-embeddings-v3<br/>CPU]
-    ROUTER --> ANCHORS[config/intent_routes.py<br/>앵커 문장]
+    ROUTER --> EMBED[jinaai/jina-embeddings-v3]
     ENG --> PREFLIGHT{도구 활성 여부}
-    PREFLIGHT -->|필요 도구 비활성| NOTICE[preflight_node 안내]
-    PREFLIGHT -->|사용 가능| MAIN[선택된 Ollama 메인 모델]
-    MAIN --> TOOLS[방별 LangGraph 도구]
-    MAIN --> SUMMARY[summarize_node<br/>동일 메인 모델]
-    TOOLS --> FILES[01_files]
-    TOOLS --> BROWSER[02_browser]
-    TOOLS --> WEB[03_web]
-    TOOLS --> BASIC[시간·날씨]
+    PREFLIGHT -->|비활성| NOTICE[preflight_node 안내]
+    PREFLIGHT -->|사용 가능| MAIN[Ollama 메인 모델]
+    MAIN --> TOOLS[방별 도구: files / browser / web / 시간·날씨]
     ENG --> CHECKPOINT[(data/chat_checkpoints.db)]
-    CENG --> CREAD[프로젝트 탐색 도구]
-    CENG --> CWRITE[Act 단계의 파일 수정 도구]
-    CWRITE --> SNAP[턴 단위 스냅샷과 diff/되돌리기]
+
+    CENG --> CREAD[프로젝트 탐색 도구: 트리·레포맵·검색]
+    CENG --> CWRITE[Act 단계 수정 도구 + AST 가드]
+    CWRITE --> SNAP[WorkspaceSnapshotManager<br/>스냅샷 · Diff · Undo]
 ```
 
-일반 채팅은 `chat`, `files`, `browser`, `web`, `time`, `weather` 의도를 CPU 임베딩 앵커와 비교합니다. 별도 라우터 LLM 호출 없이 분류하고, 도구 그룹이 비활성화된 파일·브라우저·웹 요청은 메인 모델 호출 전에 `preflight_node`에서 안내합니다. 코딩 모드는 별도의 `coding_engine.py` 그래프에서 실행되며 지정한 워크스페이스에 도구를 바인딩합니다.
+---
 
 <a id="core-directories"></a>
 ## 핵심 디렉터리
 
-```
+```text
 LocalAgent/
-├── app.py
-├── engine.py                 # 일반 대화 그래프
-├── coding_engine.py          # 코딩 모드 그래프
-├── router_semantic.py        # 일반 채팅 의도 분류
-├── views/                    # 채팅·코딩 화면
-├── tools/                    # 대화 도구와 코딩 워크스페이스 도구
-├── prompts/                  # 페르소나·도구·워크플로·코딩 지침
-├── config/
-│   ├── settings.py.example     # 로컬 설정의 공개 예시
-│   └── intent_routes.py        # 라우터 앵커 문장
-├── data/                       # 채팅방 설정과 대화 체크포인트
-├── cache/                      # 검색 캐시
-├── search_result/              # 내보낸 검색 결과
-├── tests/                      # 자동화 테스트
-└── requirements.txt
+├── backend/                  # FastAPI 라우터, SSE 직렬화 어댑터, 세션 런타임 관리
+├── frontend/                 # React + TypeScript 웹 클라이언트 (Vite + Tailwind)
+├── engine.py                 # 일반 대화 LangGraph 엔진
+├── coding_engine.py          # 코딩 워크스페이스 LangGraph 엔진
+├── router_semantic.py        # CPU 임베딩 기반 의도 분류 라우터
+├── room_manager.py           # 채팅방 영속성 관리
+├── coding_manager.py         # 코딩 프로젝트 및 작업 태스크 영속성 관리
+├── tools/                    # 일반 대화 도구 및 샌드박스 코딩 워크스페이스 도구
+├── prompts/                  # 페르소나·도구·워크플로·코딩 프롬프트 지침
+├── config/                   # 모델 프로필 및 시맨틱 라우터 앵커 설정
+├── utils/                    # Ollama 헬스체크 등 공통 유틸리티
+├── tests/                    # 도메인별 자동화 테스트 (backend / chat / coding)
+├── legacy/                   # 초기 Streamlit UI 보존 디렉터리
+└── requirements.txt          # Python 런타임 및 테스트 의존성 명세
 ```
 
-이 구조는 실행 진입점, 대화와 코딩의 두 실행 경로, 프롬프트 및 설정, 런타임 데이터와 테스트의 관계를 보여줍니다. 세부 파일 전체 목록이나 로컬 전용 파일은 생략했습니다.
+*(세부 유틸리티 파일이나 로컬 전용 런타임 데이터 폴더는 트리를 간결하게 유지하기 위해 생략했습니다.)*
+
+---
 
 <a id="feature-guide"></a>
 ## 기능 안내
 
-<a id="chat-tools"></a>**대화와 도구.** 채팅방에서 페르소나와 도구 그룹을 선택하며, `01_files`는 로컬 파일 탐색·읽기·쓰기·이동·삭제 및 검색 결과 내보내기를, `02_browser`는 Chrome 방문 기록 조회를, `03_web`은 다나와 상품 검색과 DuckDuckGo 폴백을 제공합니다. 시간·날씨 조회도 지원합니다. Smart Pass는 파일·웹 요청에 경로, 키워드 또는 검색 조건 같은 단서가 있으면 바로 탐색하고, 작업 단서가 없거나 필수 조건이 빠진 경우에만 질문합니다. 웹 결과는 `include_keywords`로 일치 항목을 우선 정렬하고 `exclude_keywords`로 명확히 포함된 옵션을 제외하며, 문맥상 제외 여부가 모호하면 `[문맥확인필요]`로 표시합니다. `fetch_page_details`는 공개 페이지의 본문과 표를 제한된 크기로 추출합니다. 브라우저 조회 범위는 Chrome 방문 기록이며 Edge 기록과 북마크 SQLite 조회는 지원하지 않습니다.
+<a id="chat-tools"></a>
+### 1. 대화와 도구
+- **방별 페르소나 및 도구 격리**: 채팅방마다 페르소나와 도구 그룹(`01_files` 로컬 파일 탐색·읽기·쓰기·내보내기, `02_browser` Chrome 방문 기록 조회, `03_web` 다나와 상품 검색 및 DuckDuckGo 폴백, 시간·날씨 조회)을 개별 바인딩합니다.
+- **Smart Pass & 웹 정제**: 경로·키워드 등 단서가 있으면 즉시 도구를 호출하고, 단서가 전혀 없을 때만 역질문합니다. 웹 검색은 `include_keywords` 우선 정렬과 `exclude_keywords` 필터링(모호한 경우 `[문맥확인필요]` 표기) 및 `fetch_page_details` 본문 추출을 지원합니다.
 
-<a id="coding-workspace"></a>**코딩 워크스페이스.** 사이드바에서 기존 프로젝트 폴더를 연결하고, 프로젝트별로 독립적인 작업 태스크를 생성하거나 전환할 수 있습니다. 프로젝트 목록, 태스크별 대화·미승인 계획·모델 및 워크플로 설정은 `data/coding_sessions.json`에 저장되어 재시작 후 복원됩니다. 프로젝트 연결 해제는 실제 폴더를 삭제하지 않습니다. 프로젝트 트리·Python 및 TypeScript/JavaScript 선언 요약·줄 범위 파일 읽기·텍스트 검색 도구로 코드를 살피며, 표준 의존성·생성 폴더와 바이너리 파일은 탐색 대상에서 제외합니다. 도구의 경로는 지정한 워크스페이스 내부로 제한됩니다. Plan → Act에서는 계획을 먼저 검토하고 승인한 뒤 수정 도구를 활성화하며, Auto Act는 요청부터 수정까지 이어서 수행합니다. 수정은 고유 코드 블록 치환 또는 새 파일 생성·명시적 덮어쓰기로 처리하고, Python 파일은 저장 전에 구문을 검사합니다. 실행 중 도구 단계가 표시되며 완료 후 대화에서 단계 로그를 펼쳐 볼 수 있습니다. 작업 중단 요청은 진행 중인 모델 호출이나 도구 실행을 강제로 종료하지 않으며, 실행이 반환된 다음 화면 업데이트 지점에서 처리됩니다. 현재 턴에서 변경한 파일의 diff를 확인하고 되돌릴 수 있습니다. 되돌리기 스냅샷은 현재 실행 중인 세션에서만 유지됩니다.
+<a id="coding-workspace"></a>
+### 2. 코딩 워크스페이스
+- **프로젝트 & 태스크 영속성**: 로컬 폴더를 연결해 프로젝트별 작업 태스크를 생성·이름 변경·관리할 수 있으며, 대화 기록·미승인 계획·고정 파일·모델 설정은 `data/coding_sessions.json`에 저장됩니다. (연결 해제는 실제 폴더를 삭제하지 않습니다.)
+- **안전한 탐색 및 수정**:
+  - **탐색**: 프로젝트 트리, Python 및 TS/JS 선언 요약(Repo Map), 줄 범위 읽기, 텍스트 검색을 제공하며 표준 의존성·빌드 산출물·바이너리 파일은 자동 제외합니다.
+  - **수정 및 가드**: 지정된 워크스페이스 외부 경로 접근을 차단하고, 고유 블록 치환 또는 파일 생성·덮어쓰기를 수행합니다. `.py` 파일은 저장 전후 AST 구문 검증을 거치며, `Act` 단계에서 실제 파일 쓰기 없이 종료되는 환각을 방지합니다.
+- **고정 파일(Pinned Files) & Diff/Undo**: 태스크별로 핵심 파일을 고정해 매 턴 최신 내용(파일당 최대 200줄 / 20,000자)을 컨텍스트에 주입합니다. 실시간 SSE 단계 타임라인, 실행 중단(`Cancel`), 우측 분할 뷰어의 코드 열람·직접 저장·라인별 `Diff` 비교 및 턴 단위 `Undo`를 지원합니다.
 
-작업 태스크마다 텍스트 파일을 상대 경로로 고정하면 매 모델 호출에 최신 내용이 포함됩니다. 고정 내용은 파일별 앞 200줄과 20,000자로 제한됩니다. Act 완료 시 실제 변경 파일을 나열하고 Python 파일은 구문을 다시 검사합니다. 이는 테스트 실행이나 동작 검증을 대신하지 않습니다. 코딩 모델 목록에는 설정된 후보와 로컬 Ollama에 설치된 모델이 표시되며, 후보 모델은 별도로 설치해야 합니다.
+<a id="conversation-context"></a>
+### 3. 대화 컨텍스트 관리
+- 대화 메시지와 도구 호출의 문자 길이를 합산해 토큰 수를 추정(`문자 수 / 2.5`)하고, 설정된 임계치를 초과하면 오래된 대화를 현재 선택된 메인 모델로 요약(`prompts/context_summary.md` 기준)하여 최근 4개 메시지와 함께 유지합니다.
 
-<a id="conversation-context"></a>**대화 컨텍스트 관리.** 대화 메시지와 tool call의 문자 길이를 합산해 2.5로 나눈 토큰 수를 추정하고, 설정된 임계치를 넘으면 에이전트 응답 뒤 오래된 대화를 요약해 최근 4개 메시지와 함께 유지합니다. 요약은 현재 선택한 메인 모델이 수행하며, 지침은 `prompts/context_summary.md`에서 읽습니다. 요약에는 탐색 경로, 검색 조건, 주요 결과와 핵심 수치를 보존하도록 작성합니다.
+---
 
 <a id="setup-run"></a>
 ## 설치 및 실행
 
 ### 요구 사항
-- Python 3.10 이상
-- Ollama와 선택한 메인 모델
-- 최초 임베딩 모델 다운로드 및 웹·날씨 기능 사용을 위한 네트워크 연결
+- **Python**: 3.10 이상 (권장 3.12)
+- **Node.js**: 20.19 이상 (권장 v24 LTS)
+- **Ollama**: 로컬 설치 및 사용할 LLM 모델 사전 다운로드
+- **네트워크**: 최초 시맨틱 라우터 임베딩 모델 다운로드 및 웹·날씨 도구 사용 시 필요
 
-### 환경 설정
+### 1. 백엔드 환경 설정
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -161,25 +180,38 @@ python -m pip install -r requirements.txt
 Copy-Item config/settings.py.example config/settings.py
 ```
 
-`config/settings.py`는 로컬 설정 파일입니다. 복사한 뒤 `MODEL_PROFILES`의 예시 모델 이름을 사용할 Ollama 모델로 바꾸고 선택 프로필을 확인합니다. Ollama에서 해당 모델을 내려받습니다. 예를 들어:
+- `config/settings.py`에서 `MODEL_PROFILES`와 코더 모델 후보를 로컬 Ollama에 설치된 모델명에 맞게 수정합니다.
+  ```bash
+  ollama pull gemma4:12b
+  ```
+- `prompts/` 하위의 각 `.md.example` 템플릿은 런타임에서 자동 대체되지 않으므로, 사용할 프롬프트 파일을 `.md`로 복사해 작성합니다.
 
-```bash
-ollama pull gemma4:12b
+### 2. 프론트엔드 환경 설정
+```powershell
+cd frontend
+npm install
 ```
 
-각 `.md.example`은 공개용 템플릿이며 런타임에서 자동으로 대체 사용하지 않습니다. 사용할 기능 프롬프트는 대응하는 `.md.example`을 `.md` 파일로 복사해 활성화하고 내용을 설정합니다. 페르소나 디렉터리에는 공통 규칙 템플릿과 대표 이름 샘플만 제공하며, 개인 페르소나 파일은 필요에 따라 직접 작성합니다.
+### 3. 애플리케이션 실행
+```powershell
+# 터미널 1: FastAPI 백엔드 (포트 8000)
+uvicorn backend.main:app --reload --port 8000
 
-### 실행
-```bash
-streamlit run app.py
+# 터미널 2: Vite React 프론트엔드 (포트 5173)
+cd frontend
+npm run dev
 ```
+실행 후 브라우저에서 `http://localhost:5173`으로 접속합니다.
+
+---
 
 <a id="local-data"></a>
 ## 로컬 데이터와 네트워크
 
-- 채팅방 설정과 메시지: `data/rooms.json`
-- LangGraph 체크포인트: `data/chat_checkpoints.db`
-- 파일 검색 캐시: `cache/search_cache.json`
-- 검색 결과 내보내기: `search_result/`
-- 웹·쇼핑 검색은 다나와와 DuckDuckGo를, 날씨 조회는 `wttr.in`을 이용합니다. 최초 시맨틱 라우터 모델이 로컬 캐시에 없으면 내려받기가 필요합니다.
-- `data/`, `cache/`, `search_result/`, 실제 `.md` 프롬프트와 `config/settings.py`는 로컬 데이터 또는 설정입니다. 공개 저장소에는 민감한 내용 대신 예시 템플릿을 사용합니다.
+- **영속 데이터 경로**:
+  - 채팅방 설정 및 체크포인트: `data/rooms.json`, `data/chat_checkpoints.db`
+  - 코딩 워크스페이스 및 태스크 세션: `data/coding_sessions.json`
+  - 검색 캐시 및 내보내기 결과: `cache/search_cache.json`, `search_result/`
+- **외부 통신**: 웹·쇼핑 검색은 다나와와 DuckDuckGo를, 날씨 조회는 `wttr.in`을 사용합니다.
+- **공개 저장소 주의사항**: `data/`, `cache/`, `search_result/`, 실제 `.md` 프롬프트 및 `config/settings.py`는 로컬 전용 데이터이므로 공개 저장소에는 예시 템플릿(`.example`)만 포함합니다.
+```
