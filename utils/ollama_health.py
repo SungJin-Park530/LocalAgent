@@ -28,12 +28,16 @@ def start_ollama_background() -> dict:
         "close_fds": True,
     }
     if os.name == "nt":
-        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = subprocess.SW_HIDE
+        options["startupinfo"] = startupinfo
     else:
         options["start_new_session"] = True
 
     try:
-        subprocess.Popen(["ollama", "serve"], **options)
+        subprocess.Popen(["ollama", "serve"], shell=False, **options)
     except OSError as error:
         return {"status": "error", "message": f"Could not start Ollama: {error}", "models": []}
     return {"status": "starting", "message": "Ollama start requested.", "models": []}

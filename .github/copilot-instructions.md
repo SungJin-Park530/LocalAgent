@@ -6,12 +6,26 @@
 - **Allowed commands**: You may only inspect files, check syntax, run non-interactive unit tests (e.g., `pytest`), or check imports if explicitly requested.
 - **Focus**: Limit your role to code generation, refactoring, and static code verification. Do not start the application yourself.
 
-## Test Organization
-- Keep only automated unit and regression tests in the repository-root `tests/` directory. When creating a test, add it under `tests/`; do not create test files in the repository root.
-- Organize tests by domain under `tests/chat/` for the general chat agent and `tests/coding/` for the coding workspace. Place tests for new independent features in their corresponding domain subdirectories.
-- The `practice/` directory stores concept-validation and manually run scripts; exclude it from automated test runs.
-- Keep `tests/` runnable immediately without external services such as Ollama. Isolate all file and database I/O with `tmp_path` or `:memory:` so tests do not pollute the project root.
-- Validate changes selectively with the relevant domain, such as `pytest tests/coding -q` or `pytest tests/chat -q`, rather than running the entire suite each time. Run the full `pytest -q` suite only for shared core changes or major structural refactoring.
+## Test Execution Rules
+- Keep automated unit and regression tests under the repository-root `tests/` directory. Organize them by domain: `tests/chat/`, `tests/coding/`, and `tests/backend/`. Do not create test files in the repository root.
+- `pytest.ini` limits automatic collection to `tests/`. Keep `practice/` scripts and archived `legacy/streamlit_ui/tests/` outside current automated runs; do not pull legacy UI tests into the active suite unless a task explicitly targets that archived app.
+- Keep tests runnable without external services such as Ollama. Isolate file and database I/O with `tmp_path` or `:memory:`. Keep fixtures function-scoped when they own temporary paths, mutable application state, database state, or monkeypatches; widen fixture scope only for immutable, expensive setup that is demonstrably safe to share.
+
+### Test-Skip Rules
+- For purely visual frontend changes (CSS classes, z-index, popup clipping/overflow, spacing, typography, colors, icons, or markup-only layout changes), do not run `pytest` and do not add UI regression tests. Run `npm run build` from `frontend/` only; a successful TypeScript check and Vite bundle build is sufficient verification for this work type.
+- For documentation-only or example/configuration documentation changes, including `README.md`, `*.md.example`, and `.github/copilot-instructions.md`, do not run tests.
+- These skip rules apply only when the change is limited to the listed work type. If the same task also changes business logic or a backend contract, apply the matching targeted rule below.
+
+### Targeted Test Rules
+- For `frontend/` API clients, SSE streaming hooks, or state parsing logic, run `npm run build` from `frontend/`. Skip `pytest` unless a backend contract also changed.
+- For `backend/` routers, SSE serialization, or runtime state, run `pytest tests/backend -q` only.
+- For `coding_engine.py`, `coding_manager.py`, or `tools/coding_workspace.py`, run `pytest tests/coding -q` only.
+- For `engine.py`, `router_semantic.py`, `room_manager.py`, or general chat tools, run `pytest tests/chat -q` only.
+- Run the full `pytest -q` suite only for common-core refactors that span multiple domains.
+
+### Regression Test Criteria
+- Add regression tests for business logic or safety-boundary changes, including data-loss prevention, file-sandbox path isolation, AST syntax guards, zero-write prevention, SSE serialization integrity, and API status contracts.
+- Do not add regression tests for visual CSS or layout-only bugs. Follow the Test-Skip Rules above instead.
 
 ## Prompt Example Templates
 - Maintain a matching `.md.example` template for each system or functional prompt, including prompts under `prompts/tools/`, `prompts/workflow/`, and `prompts/context_summary.md`.

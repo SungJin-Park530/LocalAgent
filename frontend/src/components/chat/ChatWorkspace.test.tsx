@@ -22,6 +22,21 @@ it('opens the offline health control and starts Ollama', async () => {
   await waitFor(() => expect(health.start).toHaveBeenCalledOnce())
 })
 
+it('renders the Ollama popup in the top-level layer and closes on outside interaction', () => {
+  render(<NavigationRail mode="chat" onModeChange={() => {}} health={health} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Ollama 연결 설정' }))
+
+  const popup = screen.getByRole('region', { name: 'Ollama 상태' })
+  expect(popup.parentElement).toBe(document.body)
+  expect(popup.className).toContain('z-[1000]')
+
+  fireEvent.pointerDown(popup)
+  expect(screen.getByRole('region', { name: 'Ollama 상태' })).not.toBeNull()
+
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('region', { name: 'Ollama 상태' })).toBeNull()
+})
+
 it('manages rooms and streams an Enter submission without duplicating saved messages', async () => {
   const room = { name: '첫 대화', thread_id: 'room_1', persona: null, custom_prompt: null, selected_tools: [] as string[], tools: [], messages: [] as unknown[], context: {} }
   let controller!: ReadableStreamDefaultController<Uint8Array>
