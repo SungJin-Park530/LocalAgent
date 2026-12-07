@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 import coding_manager
 from backend.runtime import cancellation_registry, coding_runtime, coding_state_lock
 from backend.sse import format_sse_event
-from coding_engine import stream_coding_agent
+from coding_engine import resolve_model_profile, stream_coding_agent, warmup_coding_model
 from tools.coding_workspace import ASSET_EXTENSIONS, is_binary_or_asset, list_project_tree, read_text_safe, resolve_safe_path, write_text_safe
 
 
@@ -34,6 +34,11 @@ class TaskUpdate(BaseModel):
     selected_model: str | None = Field(default=None, min_length=1)
 
 
+class ModelConfig(BaseModel):
+    plan_model: str = Field(min_length=1)
+    act_model: str = Field(min_length=1)
+
+
 class FileWrite(BaseModel):
     path: str = Field(min_length=1)
     content: str
@@ -48,7 +53,7 @@ class RunRequest(BaseModel):
 def _workspace(workspace_id: str) -> dict:
     with coding_state_lock:
         workspace = coding_manager.load_coding_state()["workspaces"].get(workspace_id)
-    if workspace is None:
+    if workspace is None or not workspace.get("connected", True):
         raise HTTPException(404, "Workspace not found")
     return workspace
 
@@ -153,6 +158,25 @@ def delete_workspace(workspace_id: str):
             coding_manager.remove_workspace(workspace_id)
             coding_runtime.discard(workspace_id)
         return {"deleted": workspace_id}
+    finally:
+        lock.release()
+
+
+@router.patch("/workspaces/{workspace_id}/model-config")
+def update_workspace_model_config(workspace_id: str, body: ModelConfig):
+    lock = _workspace_lock(workspace_id)
+    try:
+        with coding_state_lock:
+            _workspace(workspace_id)
+            for model in (body.plan_model, body.act_model):
+                try:
+                    resolve_model_profile(model)
+                except ValueError as error:
+                    raise HTTPException(422, str(error)) from error
+            try:
+                return coding_manager.update_model_config(workspace_id, body.model_dump())
+            except (OSError, ValueError) as error:
+                raise HTTPException(400, str(error)) from error
     finally:
         lock.release()
 
@@ -290,6 +314,7 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
         with coding_state_lock:
             workspace = _workspace(workspace_id)
             task = _task(workspace, task_id)
+            model = workspace["coding_model_config"]["plan_model" if body.phase == "plan" else "act_model"]
             if body.approve_plan and (body.phase != "act" or not task.get("pending_plan")):
                 raise HTTPException(400, "Approval requires an existing plan and act phase")
             messages = messages_from_dict([item.get("message", item) for item in task["messages"]])
@@ -311,19 +336,41 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
                 _close_pending_calls(messages)
                 messages.append(AIMessage(content="[Execution interrupted]", response_metadata={"steps_log": list(steps)}))
             with coding_state_lock:
-                coding_manager.update_task_state(workspace_id, task_id, messages=_saved_messages(messages), pending_plan=pending_plan)
+                coding_manager.update_task_state(workspace_id, task_id, messages=_saved_messages(messages), pending_plan=pending_plan, pending_plan_model=(model if body.phase == "plan" else task.get("pending_plan_model")) if pending_plan else None)
         finally:
             cancellation_registry.release(key, event)
             lock.release()
 
     def generate():
         steps = []
-        pending_plan = None
+        pending_plan = task.get("pending_plan") if body.approve_plan else None
         completed = False
         iterator = None
         try:
+            model_config = workspace["coding_model_config"]
+            plan_model = task.get("pending_plan_model") or model_config["plan_model"]
+            if body.approve_plan and task.get("workflow_mode") == "plan_act" and plan_model != model:
+                label = f"모델 변경중... ({plan_model} -> {model})"
+                switch = {"step": 0, "tool": label, "detail": "", "ok": None, "summary": ""}
+                steps.append(switch)
+                yield format_sse_event("tool_start", {"step": 0, "tool": label, "detail": ""})
+                if event.is_set():
+                    yield format_sse_event("cancelled", {"task_id": task_id})
+                    return
+                try:
+                    warmup_coding_model(model)
+                except Exception as error:
+                    switch.update(ok=False, summary=str(error))
+                    yield format_sse_event("tool_end", {"step": 0, "tool": label, "ok": False, "summary": str(error)})
+                    raise
+                if event.is_set():
+                    yield format_sse_event("cancelled", {"task_id": task_id})
+                    return
+                switch.update(ok=True, summary="모델 준비 완료")
+                yield format_sse_event("tool_end", {"step": 0, "tool": label, "ok": True, "summary": "모델 준비 완료"})
+            pending_plan = None
             iterator = iter(stream_coding_agent(messages, workspace["root_path"], body.phase, manager,
-                                               task["selected_model"], pinned_files=task.get("pinned_files", [])))
+                                               model, pinned_files=task.get("pinned_files", [])))
             while not event.is_set():
                 try:
                     item = next(iterator)
@@ -340,7 +387,8 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
                     if step is not None:
                         step.update(ok=item.get("ok"), summary=item.get("summary", ""))
                 elif kind == "final":
-                    steps = item.get("steps_log", steps)
+                    steps = [entry for entry in steps if entry["step"] == 0] + item.get("steps_log", [entry for entry in steps if entry["step"] != 0])
+                    item["steps_log"] = steps
                     completed = not item.get("stopped", False)
                     if messages and isinstance(messages[-1], AIMessage):
                         messages[-1].response_metadata["steps_log"] = list(steps)

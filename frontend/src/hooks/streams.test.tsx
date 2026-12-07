@@ -24,6 +24,25 @@ afterEach(() => {
 })
 
 describe('streaming hooks', () => {
+  it('streams an approved tool request using the approval endpoint', async () => {
+    const stream = streamResponse()
+    const fetchMock = vi.fn().mockResolvedValue(stream.response)
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useChatStream())
+    let running!: Promise<void>
+    act(() => { running = result.current.approve('room /', 2) })
+    await waitFor(() => expect(result.current.isRunning).toBe(true))
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/chat/rooms/room%20%2F/messages/2/tool-approval')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: 'approve' })
+    act(() => {
+      stream.controller.enqueue(event('text', { content: '완료' }))
+      stream.controller.enqueue(event('done', {}))
+      stream.controller.close()
+    })
+    await act(async () => { await running })
+    expect(result.current.blocks).toEqual([{ type: 'text', content: '완료' }])
+  })
+
   it('updates coding steps incrementally and returns the final response', async () => {
     const stream = streamResponse()
     const fetchMock = vi.fn().mockResolvedValue(stream.response)

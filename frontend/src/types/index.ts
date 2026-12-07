@@ -32,10 +32,18 @@ export interface ChatToolBlock {
 
 export type ChatBlock = ChatTextBlock | ChatToolBlock
 
+export interface ToolApproval {
+  status: 'pending' | 'approved' | 'declined' | 'expired'
+  required_tools: ToolGroup[]
+  required_tool_labels: string[]
+  original_prompt: string
+}
+
 export interface ChatRoleMessage {
   role: string
   content?: string
   blocks?: ChatBlock[]
+  tool_approval?: ToolApproval
 }
 
 export interface LegacyChatToolResult {
@@ -123,10 +131,17 @@ export interface CodingTask {
   updated_at: string
 }
 
+export interface CodingModelConfig {
+  plan_model: string
+  act_model: string
+}
+
 export interface CodingWorkspace {
   id: string
   name: string
   root_path: string
+  connected: boolean
+  coding_model_config: CodingModelConfig
   active_task_id: string
   tasks: Record<string, CodingTask>
   created_at: string

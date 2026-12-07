@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
-import { CheckCircle2, ChevronDown, CircleStop, FileCode2, LoaderCircle, Menu, PanelRight, Send, XCircle } from 'lucide-react'
+import { Check, CheckCircle2, ChevronDown, CircleStop, FileCode2, LoaderCircle, Menu, PanelRight, Send, Settings2, XCircle } from 'lucide-react'
 import type { CodingFinal } from '../../hooks/useCodingAgentStream'
 import type { CodingStep, CodingTask, JsonValue, WorkflowMode } from '../../types'
 import { ArcReactor } from '../layout/NavigationRail'
@@ -18,6 +18,7 @@ export interface CodingChatPaneProps {
   onRun: (prompt: string, phase: 'plan' | 'act', approvePlan: boolean) => void
   onCancel: () => void
   onWorkflowChange: (mode: WorkflowMode) => void
+  onOpenModelModal: () => void
   onOpenSidebar: () => void
   sidebarOpen?: boolean
   onOpenViewer: () => void
@@ -82,13 +83,28 @@ function MessageBubble({ role, content, steps }: { role: 'user' | 'assistant'; c
   </div>
 }
 
-export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenSidebar, onOpenViewer, viewerOpen, sidebarOpen = false }: CodingChatPaneProps) {
+export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenModelModal, onOpenSidebar, onOpenViewer, viewerOpen, sidebarOpen = false }: CodingChatPaneProps) {
   const [draft, setDraft] = useState('')
+  const [modeOpen, setModeOpen] = useState(false)
+  const modeRef = useRef<HTMLDivElement>(null)
   const messagesContainer = useRef<HTMLDivElement>(null)
   const messagesContent = useRef<HTMLDivElement>(null)
   const blocked = busy || isRunning
 
   useEffect(() => { setDraft('') }, [task?.id])
+  useEffect(() => { setModeOpen(false) }, [task?.id])
+  useEffect(() => {
+    if (!modeOpen) return
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !modeRef.current?.contains(event.target)) setModeOpen(false)
+    }
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') { setModeOpen(false); modeRef.current?.querySelector<HTMLButtonElement>('button')?.focus() }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown) }
+  }, [modeOpen])
 
   function send(event?: FormEvent) {
     event?.preventDefault()
@@ -141,7 +157,14 @@ export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalRes
         <div className="mx-auto max-w-4xl">
           <label htmlFor="coding-prompt" className="sr-only">작업 메시지</label>
           <textarea id="coding-prompt" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={handleKeyDown} disabled={blocked} placeholder="작업을 입력하세요" rows={3} className="block w-full rounded-md border border-line bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 disabled:opacity-50" />
-          <div className="mt-2 flex items-center gap-2"><label htmlFor="coding-workflow" className="sr-only">워크플로 모드</label><select id="coding-workflow" value={task.workflow_mode} disabled={blocked} onChange={event => onWorkflowChange(event.target.value as WorkflowMode)} className="min-w-0 rounded-md border border-line bg-white px-2 py-1.5 text-xs text-slate-600 disabled:opacity-50"><option value="plan_act">Plan → Act</option><option value="auto_act">Act</option></select>{openFile && <button type="button" title={openFile} onClick={onOpenViewer} className="flex min-w-0 max-w-40 items-center gap-1 truncate rounded bg-slate-100 px-2 py-1.5 text-xs text-slate-600"><FileCode2 size={13} className="shrink-0" /><span className="truncate">{openFile}</span></button>}<div className="flex-1" />
+          <div className="mt-2 flex items-center gap-2"><div ref={modeRef} className="relative shrink-0">
+            <button data-ui="coding-mode-picker-btn" type="button" aria-label="워크플로 모드" aria-expanded={modeOpen} aria-haspopup="menu" disabled={blocked} onClick={() => setModeOpen(previous => !previous)} className="flex items-center gap-1 rounded-md border border-line bg-white px-2 py-1.5 text-xs text-slate-600 disabled:opacity-50">{task.workflow_mode === 'auto_act' ? 'Act' : 'Plan → Act'}<ChevronDown size={14} /></button>
+            {modeOpen && <div data-ui="coding-mode-popover" role="menu" aria-label="워크플로 모드" className="absolute bottom-full left-0 z-20 mb-1 w-44 rounded-md border border-line bg-white p-1 text-sm text-slate-700 shadow-lg">
+              {([['plan_act', 'Plan → Act'], ['auto_act', 'Act']] as const).map(([mode, label]) => <button key={mode} type="button" role="menuitemradio" aria-checked={task.workflow_mode === mode} onClick={() => { setModeOpen(false); if (task.workflow_mode !== mode) onWorkflowChange(mode) }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left hover:bg-slate-100"><span className="w-4">{task.workflow_mode === mode && <Check size={15} />}</span>{label}</button>)}
+              <div className="my-1 border-t border-line" />
+              <button data-ui="coding-open-model-modal-btn" type="button" role="menuitem" onClick={() => { setModeOpen(false); onOpenModelModal() }} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left hover:bg-slate-100"><Settings2 size={15} />모델 설정</button>
+            </div>}
+          </div>{openFile && <button type="button" title={openFile} onClick={onOpenViewer} className="flex min-w-0 max-w-40 items-center gap-1 truncate rounded bg-slate-100 px-2 py-1.5 text-xs text-slate-600"><FileCode2 size={13} className="shrink-0" /><span className="truncate">{openFile}</span></button>}<div className="flex-1" />
             {isRunning ? <button type="button" title="실행 중단" aria-label="실행 중단" onClick={onCancel} className="flex h-9 w-9 items-center justify-center rounded-md bg-stop text-white hover:bg-red-700"><CircleStop size={19} /></button> : <button type="submit" title="메시지 전송" aria-label="메시지 전송" disabled={blocked || !draft.trim()} className="flex h-9 w-9 items-center justify-center rounded-md bg-stark text-slate-900 hover:bg-amber-500 disabled:opacity-50"><Send size={17} /></button>}
           </div>
         </div>

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CodingTask } from '../../types'
 import { CodingChatPane } from './CodingChatPane'
 
-afterEach(cleanup)
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('renders stored and live assistant Markdown and the pending plan without parsing user messages', () => {
   const task: CodingTask = {
@@ -14,7 +15,7 @@ it('renders stored and live assistant Markdown and the pending plan without pars
   }
   render(<CodingChatPane task={task} isRunning={false} stepsLog={[]} livePrompt="**요청 원문**"
     finalResponse={{ content: '## 실시간 답변\n\n**완료**', phase: 'plan', steps_log: [], stopped: false }}
-    openFile={null} busy={false} onRun={vi.fn()} onCancel={vi.fn()} onWorkflowChange={vi.fn()}
+    openFile={null} busy={false} onRun={vi.fn()} onCancel={vi.fn()} onWorkflowChange={vi.fn()} onOpenModelModal={vi.fn()}
     onOpenSidebar={vi.fn()} onOpenViewer={vi.fn()} viewerOpen={false} />)
   expect(screen.getByRole('heading', { name: '저장된 답변' }).tagName).toBe('H1')
   expect(screen.getByRole('heading', { name: '실시간 답변' }).tagName).toBe('H2')

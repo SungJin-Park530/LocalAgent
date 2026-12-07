@@ -112,7 +112,7 @@ export function CodingSidebar({
             <div data-ui="workspace-settings-popover" className="absolute right-0 top-full z-20 mt-1 w-full rounded-md border border-line bg-white p-2 shadow-lg" aria-label="워크스페이스 설정">
               <div className="px-2 py-1 text-xs font-semibold text-slate-500">워크스페이스 전환</div>
               <div className="max-h-40 overflow-y-auto">
-                {Object.values(workspaces).map((item) => (
+                {Object.values(workspaces).filter(item => item.connected).map((item) => (
                   <button key={item.id} type="button" title={item.root_path} aria-current={item.id === workspace?.id ? 'true' : undefined} disabled={busy} onClick={() => { onSelectWorkspace(item.id); setSettingsOpen(false) }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-slate-100 disabled:opacity-40">
                     <Folder size={14} className="shrink-0 text-slate-400" /><span className="min-w-0 flex-1 truncate">{item.name}</span>{item.id === workspace?.id && <Check size={14} className="shrink-0 text-amber-600" />}
                   </button>

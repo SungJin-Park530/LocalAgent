@@ -1,3 +1,16 @@
+def test_warmup_uses_resolved_ollama_model(monkeypatch):
+    import ollama
+    from coding_engine import warmup_coding_model
+
+    calls = []
+
+    class FakeClient:
+        def generate(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(ollama, "Client", FakeClient)
+    warmup_coding_model("ollama:example:latest")
+    assert calls == [{"model": "example:latest", "prompt": "", "stream": False}]
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from coding_engine import _compact_coding_messages, run_coding_agent, stream_coding_agent

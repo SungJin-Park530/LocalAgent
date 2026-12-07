@@ -133,6 +133,8 @@ def list_project_tree(
             try:
                 resolved = resolve_safe_path(root, entry)
                 is_dir = resolved.is_dir()
+                if not is_dir and entry.name.lower().endswith('.tomato'):
+                    continue
                 if not include_ignored and (
                     (is_dir and entry.name in DEFAULT_IGNORE_DIRS)
                     or (not is_dir and entry.name in DEFAULT_IGNORE_FILES)
@@ -191,7 +193,7 @@ def _project_files(root: Path, sub_dir: str):
             if name not in DEFAULT_IGNORE_DIRS and not (Path(current) / name).is_symlink()
         )
         for name in sorted(files):
-            if name in DEFAULT_IGNORE_FILES:
+            if name in DEFAULT_IGNORE_FILES or name.lower().endswith('.tomato'):
                 continue
             scanned += 1
             if scanned > MAX_SCAN_FILES:

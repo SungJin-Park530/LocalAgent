@@ -107,6 +107,72 @@ def test_coding_sse_serializes_messages_and_persists_plan(client, tmp_path, monk
     assert task["messages"][-1]["steps_log"][0]["ok"] is True
 
 
+def test_model_config_and_plan_act_switch(client, tmp_path, monkeypatch):
+    root, workspace_id = create_workspace(client, tmp_path)
+    prefix = f"/api/coding/workspaces/{workspace_id}"
+    task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
+    models = {"plan_model": "gemma4:12b", "act_model": "ollama:custom"}
+    response = client.patch(f"{prefix}/model-config", json=models)
+    assert response.status_code == 200
+    assert json.loads((root / ".key.tomato").read_text(encoding="utf-8"))["coding_model_config"] == models
+    calls = []
+
+    def fake_agent(messages, root_path, phase, manager, model, **kwargs):
+        calls.append((phase, model))
+        message = AIMessage(content="plan" if phase == "plan" else "done")
+        yield {"type": "final", "content": message.content, "steps_log": [], "stopped": False, "message": message}
+
+    monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
+    monkeypatch.setattr(coding, "warmup_coding_model", lambda model: calls.append(("warmup", model)))
+    path = f"{prefix}/tasks/{task_id}/run"
+    assert parse_events(client.post(path, json={"prompt": "plan", "phase": "plan"}))[-1]["type"] == "final"
+    events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
+    assert [event["type"] for event in events] == ["tool_start", "tool_end", "final"]
+    assert events[0]["payload"]["step"] == 0
+    assert "gemma4:12b -> ollama:custom" in events[0]["payload"]["tool"]
+    assert events[1]["payload"]["ok"] is True
+    assert events[-1]["payload"]["steps_log"][0]["ok"] is True
+    assert calls == [("plan", "gemma4:12b"), ("warmup", "ollama:custom"), ("act", "ollama:custom")]
+    assert client.delete(prefix).status_code == 200
+    assert client.get('/api/coding/state').json()['workspaces'][workspace_id]['connected'] is False
+    assert client.post('/api/coding/workspaces', json={'root_path': str(root)}).json()['id'] == workspace_id
+
+
+def test_model_switch_skip_and_warmup_failure_preserves_plan(client, tmp_path, monkeypatch):
+    _, workspace_id = create_workspace(client, tmp_path)
+    prefix = f"/api/coding/workspaces/{workspace_id}"
+    task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
+    path = f"{prefix}/tasks/{task_id}/run"
+    calls = []
+
+    def fake_agent(messages, root_path, phase, manager, model, **kwargs):
+        calls.append((phase, model))
+        response = AIMessage(content="plan" if phase == "plan" else "done")
+        yield {"type": "final", "content": response.content, "steps_log": [], "stopped": False, "message": response}
+
+    monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
+    monkeypatch.setattr(coding, "warmup_coding_model", lambda model: pytest.fail("unexpected warmup"))
+    client.post(path, json={"prompt": "plan", "phase": "plan"})
+    events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
+    assert [event["type"] for event in events] == ["final"]
+    models = {"plan_model": "gemma4:12b", "act_model": "ollama:custom"}
+    assert client.patch(f"{prefix}/model-config", json=models).status_code == 200
+    events = parse_events(client.post(path, json={"prompt": "direct", "phase": "act"}))
+    assert [event["type"] for event in events] == ["final"]
+    client.post(path, json={"prompt": "plan again", "phase": "plan"})
+
+    def fail_warmup(model):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(coding, "warmup_coding_model", fail_warmup)
+    events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
+    assert [event["type"] for event in events] == ["tool_start", "tool_end", "error"]
+    assert events[1]["payload"]["ok"] is False
+    task = client.get("/api/coding/state").json()["workspaces"][workspace_id]["tasks"][task_id]
+    assert task["pending_plan"] == "plan"
+    assert calls == [("plan", "gemma4:12b"), ("act", "gemma4:12b"), ("act", "ollama:custom"), ("plan", "gemma4:12b")]
+
+
 def test_coding_cancel_closes_pending_tools_and_releases_runtime(client, tmp_path, monkeypatch):
     _, workspace_id = create_workspace(client, tmp_path)
     task_id = client.post(f"/api/coding/workspaces/{workspace_id}/tasks", json={}).json()["id"]
@@ -188,6 +254,59 @@ def test_chat_crud_and_stream(client, monkeypatch):
     room = client.get(f"/api/chat/rooms/{room_id}").json()
     assert room["messages"][-1]["blocks"] == [{"type": "text", "content": "Hello"}]
     assert client.delete(f"/api/chat/rooms/{room_id}").status_code == 200
+
+
+def test_tool_approval_persists_and_reruns_original_prompt(client, monkeypatch):
+    calls = []
+
+    def fake_agent(**kwargs):
+        calls.append(kwargs)
+        if "web" not in kwargs["selected_tools"]:
+            yield {"type": "text", "content": "웹 도구를 활성화할까요?"}
+            yield {"type": "tool_approval", "tool_approval": {"required_tools": ["web"], "required_tool_labels": ["웹·쇼핑 검색"], "original_prompt": "untrusted"}}
+        else:
+            yield {"type": "text", "content": "검색 결과"}
+
+    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
+    room_id = client.post("/api/chat/rooms", json={"name": "Test", "selected_tools": ["files"]}).json()["room_id"]
+    prefix = f"/api/chat/rooms/{room_id}"
+    response = client.post(f"{prefix}/stream", json={"message": "원문 요청"})
+    assert [event["type"] for event in parse_events(response)] == ["text", "tool_approval", "done"]
+    room = client.get(prefix).json()
+    assert room["messages"][1]["tool_approval"] == {"status": "pending", "required_tools": ["web"], "required_tool_labels": ["웹·쇼핑 검색"], "original_prompt": "원문 요청"}
+    response = client.post(f"{prefix}/messages/1/tool-approval", json={"action": "approve"})
+    assert response.status_code == 200
+    assert [event["type"] for event in parse_events(response)] == ["text", "done"]
+    room = client.get(prefix).json()
+    assert room["selected_tools"] == ["files", "web"]
+    assert room["messages"][1]["tool_approval"]["status"] == "approved"
+    assert [message["role"] for message in room["messages"]] == ["user", "assistant", "assistant"]
+    assert room["messages"][-1]["blocks"] == [{"type": "text", "content": "검색 결과"}]
+    assert calls[-1]["user_message"] == "원문 요청"
+    assert calls[-1]["selected_tools"] == ["files", "web"]
+    assert client.post(f"{prefix}/messages/1/tool-approval", json={"action": "approve"}).status_code == 409
+
+
+def test_tool_approval_decline_and_expiration(client, monkeypatch):
+    def fake_agent(**kwargs):
+        yield {"type": "text", "content": "승인하시겠습니까?"}
+        yield {"type": "tool_approval", "tool_approval": {"required_tools": ["browser"], "required_tool_labels": ["브라우저 기록"]}}
+
+    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
+    room_id = client.post("/api/chat/rooms", json={"name": "Test"}).json()["room_id"]
+    prefix = f"/api/chat/rooms/{room_id}"
+    client.post(f"{prefix}/stream", json={"message": "첫 요청"})
+    response = client.post(f"{prefix}/messages/1/tool-approval", json={"action": "decline"})
+    assert response.json()["messages"][1]["tool_approval"]["status"] == "declined"
+    assert client.get(prefix).json()["selected_tools"] == []
+    assert client.post(f"{prefix}/messages/1/tool-approval", json={"action": "approve"}).status_code == 409
+    client.post(f"{prefix}/stream", json={"message": "두 번째 요청"})
+    client.post(f"{prefix}/stream", json={"message": "세 번째 요청"})
+    room = client.get(prefix).json()
+    assert room["messages"][3]["tool_approval"]["status"] == "expired"
+    assert room["messages"][5]["tool_approval"]["status"] == "pending"
+    assert client.post(f"{prefix}/messages/3/tool-approval", json={"action": "approve"}).status_code == 409
+    assert client.post(f"{prefix}/messages/-1/tool-approval", json={"action": "approve"}).status_code == 404
 
 
 def test_chat_settings_options_and_model_persistence(client, monkeypatch):

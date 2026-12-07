@@ -153,6 +153,15 @@ def test_search_ignores_assets_and_dependencies(tmp_path, coding_tools):
     assert "검색 결과가 없습니다" in search.invoke({"query": "find me", "case_sensitive": True})
 
 
+def test_tomato_files_are_excluded_from_tree_and_search(tmp_path, coding_tools):
+    (tmp_path / ".key.tomato").write_text("secret needle", encoding="utf-8")
+    (tmp_path / "other.tomato").write_text("secret needle", encoding="utf-8")
+    (tmp_path / "visible.txt").write_text("needle", encoding="utf-8")
+    assert ".tomato" not in list_project_tree(tmp_path, include_ignored=True)
+    result = coding_tools["search_in_project"].invoke({"query": "needle"})
+    assert "visible.txt" in result and ".tomato" not in result
+
+
 @pytest.mark.parametrize("name,arguments", [
     ("list_project_tree", {"sub_dir": "../"}),
     ("get_repo_map", {"sub_dir": "../"}),

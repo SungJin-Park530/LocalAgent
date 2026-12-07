@@ -97,7 +97,7 @@ def _failed_tool_result(name: str, result: str) -> bool:
     return False
 
 
-def _make_model(profile_key: str):
+def resolve_model_profile(profile_key: str):
     if profile_key.startswith("ollama:") and profile_key.removeprefix("ollama:"):
         profile = {"name": profile_key.removeprefix("ollama:"), "options": {"temperature": 0.1, "reasoning": False}}
     elif profile_key.startswith("coder:") and profile_key.removeprefix("coder:") in CODING_MODEL_CANDIDATES:
@@ -106,6 +106,16 @@ def _make_model(profile_key: str):
         profile = MODEL_PROFILES[profile_key]
     else:
         raise ValueError(f"Unknown model profile: {profile_key}")
+    return profile
+
+
+def warmup_coding_model(profile_key: str):
+    from ollama import Client
+    Client().generate(model=resolve_model_profile(profile_key)["name"], prompt="", stream=False)
+
+
+def _make_model(profile_key: str):
+    profile = resolve_model_profile(profile_key)
     options = profile.get("options", {})
     return ChatOllama(
         model=profile["name"], temperature=options.get("temperature", 0.3),

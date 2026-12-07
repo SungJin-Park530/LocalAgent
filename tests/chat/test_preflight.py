@@ -21,12 +21,16 @@ def test_router_branches_to_preflight_only_when_tool_is_missing():
 
 
 def test_preflight_returns_friendly_message_without_model_call():
-    result = preflight_node({"missing_tool": "files"})
+    result = preflight_node({"missing_tool": "files", "messages": [HumanMessage(content="파일을 찾아줘")]})
 
     assert len(result["messages"]) == 1
     assert isinstance(result["messages"][0], AIMessage)
     assert "[파일 탐색]" in result["messages"][0].content
-    assert "사이드바 설정" in result["messages"][0].content
+    assert "계속 진행할까요" in result["messages"][0].content
+    assert result["messages"][0].additional_kwargs["tool_approval"] == {
+        "status": "pending", "required_tools": ["files"],
+        "required_tool_labels": ["파일 탐색"], "original_prompt": "파일을 찾아줘",
+    }
 
 
 def test_preflight_graph_skips_agent_and_persists_streamed_message(tmp_path):

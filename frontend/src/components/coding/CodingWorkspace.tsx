@@ -6,10 +6,11 @@ import { systemApi } from '../../api/system'
 import { useCodingAgentStream } from '../../hooks/useCodingAgentStream'
 import { useSidebarDrawer } from '../../hooks/useSidebarDrawer'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
-import type { CodingState, DiffResult, UpdateTaskRequest } from '../../types'
+import type { CodingModelConfig, CodingState, DiffResult, UpdateTaskRequest } from '../../types'
 import { StickyHeader } from '../layout/StickyHeader'
 import { CodingSidebar } from './CodingSidebar'
 import { CodingChatPane } from './CodingChatPane'
+import { CodingModelModal } from './CodingModelModal'
 import { CodeDiffViewerPane } from './CodeDiffViewerPane'
 
 const emptyDiff: DiffResult = { unified_diff: '', files: [] }
@@ -22,6 +23,12 @@ const presets = [
 ]
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error) }
+
+function connectedWorkspaceId(state: CodingState, preferred: string) {
+  if (state.workspaces[preferred]?.connected) return preferred
+  if (state.active_workspace_id && state.workspaces[state.active_workspace_id]?.connected) return state.active_workspace_id
+  return Object.values(state.workspaces).find(item => item.connected)?.id ?? ''
+}
 
 export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllamaHealth> }) {
   const stream = useCodingAgentStream()
@@ -36,6 +43,7 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
   const [savedContent, setSavedContent] = useState('')
   const [viewerOpen, setViewerOpen] = useState(true)
   const [sidebarOpen, setSidebarOpen] = useSidebarDrawer()
+  const [modelModalOpen, setModelModalOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [livePrompt, setLivePrompt] = useState<string | null>(null)
   const [showLive, setShowLive] = useState(false)
@@ -50,13 +58,12 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
   for (const installed of health.status?.models ?? []) {
     if (!models.some(model => model.label === installed)) models.push({ value: `ollama:${installed}`, label: installed })
   }
-  if (task && !models.some(model => model.value === task.selected_model)) models.push({ value: task.selected_model, label: task.selected_model })
 
   function confirmDiscard() { return !dirty || window.confirm('저장하지 않은 파일 변경사항을 버리시겠습니까?') }
 
   async function reloadState(preferredWorkspace = workspaceId, preferredTask = taskId) {
     const next = await codingApi.getState()
-    const selected = next.workspaces[preferredWorkspace] ? preferredWorkspace : next.active_workspace_id ?? Object.keys(next.workspaces)[0] ?? ''
+    const selected = connectedWorkspaceId(next, preferredWorkspace)
     const selectedWorkspace = next.workspaces[selected]
     const selectedTask = selectedWorkspace?.tasks[preferredTask] ? preferredTask : selectedWorkspace?.active_task_id ?? Object.keys(selectedWorkspace?.tasks ?? {})[0] ?? ''
     setState(next)
@@ -93,7 +100,7 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
     let active = true
     codingApi.getState().then(next => {
       if (!active) return
-      const selected = next.active_workspace_id && next.workspaces[next.active_workspace_id] ? next.active_workspace_id : Object.keys(next.workspaces)[0] ?? ''
+      const selected = connectedWorkspaceId(next, '')
       setState(next)
       setWorkspaceId(selected)
       setTaskId(next.workspaces[selected]?.active_task_id ?? '')
@@ -140,6 +147,17 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
   function updateTask(updates: UpdateTaskRequest, id = taskId) {
     if (!workspaceId || !id) return
     void perform(async () => { await codingApi.updateTask(workspaceId, id, updates); await reloadState(workspaceId, taskId) })
+  }
+
+  async function saveModelConfig(config: CodingModelConfig) {
+    if (!workspaceId || operation.current) throw new Error('다른 작업이 진행 중입니다.')
+    const id = workspaceId
+    operation.current = true
+    setBusy(true)
+    try {
+      const updated = await codingApi.updateModelConfig(id, config)
+      setState(previous => previous ? { ...previous, workspaces: { ...previous.workspaces, [id]: updated } } : previous)
+    } finally { operation.current = false; setBusy(false) }
   }
 
   function openFile(path: string) {
@@ -195,7 +213,7 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
   }
 
   return <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
-    <StickyHeader breadcrumb={<span className="inline-flex min-w-0 items-center gap-2"><Folder size={15} className="shrink-0 text-slate-400" /><span className="truncate">{workspace?.name ?? '워크스페이스'}</span><span className="text-slate-300">/</span><Pin size={14} className="shrink-0 text-amber-500" /><span className="truncate">{task?.title ?? '작업 없음'}</span></span>} model={task?.selected_model ?? presets[0].value} models={models} onModelChange={value => { if (!busy && task) updateTask({ selected_model: value }) }} actions={<>
+    <StickyHeader breadcrumb={<span className="inline-flex min-w-0 items-center gap-2"><Folder size={15} className="shrink-0 text-slate-400" /><span className="truncate">{workspace?.name ?? '워크스페이스'}</span><span className="text-slate-300">/</span><Pin size={14} className="shrink-0 text-amber-500" /><span className="truncate">{task?.title ?? '작업 없음'}</span></span>} actions={<>
       <button type="button" title="변경사항 되돌리기" aria-label="Undo" disabled={!workspace || busy} onClick={() => { if (!confirmDiscard()) return; void perform(async () => { const result = await codingApi.undo(workspaceId); setDiff(await codingApi.getDiff(workspaceId)); if (filePath && result.restored.includes(filePath)) { try { await loadFile(workspaceId, filePath) } catch (reason) { if (reason instanceof ApiError && reason.status === 404) { setFilePath(null); setContent(''); setSavedContent('') } else throw reason } } setNotice(result.restored.length ? `복원됨: ${result.restored.join(', ')}` : '복원할 변경사항이 없습니다.') }) }} className="flex h-8 items-center gap-1 rounded-md border border-line px-2 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Undo2 size={15} /><span className="hidden sm:inline">Undo</span></button>
       <button type="button" title="코드 뷰어" aria-label="코드 뷰어" aria-pressed={viewerOpen} onClick={() => setViewerOpen(!viewerOpen)} className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-xs text-slate-600 hover:bg-slate-50"><FileCode2 size={15} /><span className="hidden lg:inline">코드 뷰어</span><span className={`relative h-4 w-7 rounded-full ${viewerOpen ? 'bg-amber-400' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white ${viewerOpen ? 'right-0.5' : 'left-0.5'}`} /></span></button>
     </>} />
@@ -203,9 +221,10 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
     <div className="relative flex min-h-0 flex-1">
       {sidebarOpen && <button type="button" aria-label="사이드바 닫기" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-30 bg-black/30 lg:hidden" />}
       <div className={`absolute inset-y-0 left-0 z-40 lg:static lg:z-auto ${sidebarOpen ? 'block' : 'hidden lg:block'}`}><CodingSidebar workspaces={state?.workspaces ?? {}} workspace={workspace} task={task} busy={busy} tree={tree} onClose={() => setSidebarOpen(false)} onSelectWorkspace={selectWorkspace} onPickFolder={() => { if (!confirmDiscard()) return; void perform(async () => { const result = await systemApi.pickFolder(); if (result.path) { const selected = await codingApi.createWorkspace({ root_path: result.path }); await reloadState(selected.id, selected.active_task_id); if (selected.id === workspaceId) setTreeRevision(revision => revision + 1) } }) }} onRemoveWorkspace={() => { if (!workspace || !confirmDiscard() || !window.confirm('워크스페이스 연결을 해제하시겠습니까?')) return; void perform(async () => { await codingApi.deleteWorkspace(workspaceId); await reloadState('', '') }) }} onCreateTask={title => { if (!workspace) return; void perform(async () => { const created = await codingApi.createTask(workspaceId, title ? { title } : {}); await reloadState(workspaceId, created.id); setShowLive(false); setLivePrompt(null) }) }} onSelectTask={selectTask} onRenameTask={(id, title) => updateTask({ title }, id)} onDeleteTask={id => { if (!window.confirm('작업을 삭제하시겠습니까?')) return; void perform(async () => { await codingApi.deleteTask(workspaceId, id); await reloadState(workspaceId, id === taskId ? '' : taskId); setShowLive(false); setLivePrompt(null) }) }} onRefreshTree={() => { if (workspace) void perform(async () => setTree((await codingApi.getTree(workspaceId)).tree)) }} onOpenFile={openFile} onPinFile={path => { if (task && !task.pinned_files.includes(path)) updateTask({ pinned_files: [...task.pinned_files, path] }) }} onUnpinFile={path => { if (task) updateTask({ pinned_files: task.pinned_files.filter(item => item !== path) }) }} /></div>
-      <div className="flex min-w-0 flex-1"><div className={`${viewerOpen ? 'hidden md:block' : 'block'} min-w-0 flex-1`}><CodingChatPane task={task} isRunning={stream.isRunning} stepsLog={showLive ? stream.stepsLog : []} livePrompt={showLive ? livePrompt : null} finalResponse={showLive ? stream.finalResponse : null} openFile={filePath} busy={busy} onRun={run} onCancel={cancel} onWorkflowChange={mode => updateTask({ workflow_mode: mode })} onOpenSidebar={() => setSidebarOpen(previous => !previous)} onOpenViewer={() => setViewerOpen(!viewerOpen)} viewerOpen={viewerOpen} sidebarOpen={sidebarOpen} /></div>
+      <div className="flex min-w-0 flex-1"><div className={`${viewerOpen ? 'hidden md:block' : 'block'} min-w-0 flex-1`}><CodingChatPane task={task} isRunning={stream.isRunning} stepsLog={showLive ? stream.stepsLog : []} livePrompt={showLive ? livePrompt : null} finalResponse={showLive ? stream.finalResponse : null} openFile={filePath} busy={busy} onRun={run} onCancel={cancel} onWorkflowChange={mode => updateTask({ workflow_mode: mode })} onOpenModelModal={() => setModelModalOpen(true)} onOpenSidebar={() => setSidebarOpen(previous => !previous)} onOpenViewer={() => setViewerOpen(!viewerOpen)} viewerOpen={viewerOpen} sidebarOpen={sidebarOpen} /></div>
         {viewerOpen && <div className="w-full min-w-0 md:w-[42%] md:min-w-[280px] md:max-w-[620px]"><CodeDiffViewerPane filePath={filePath} content={content} originalContent={savedContent} fileDiff={diff.files.find(item => item.file_path === filePath)} diffFiles={diff.files} busy={busy} onChange={setContent} onSave={() => { if (!filePath) return; void perform(async () => { await codingApi.saveFile(workspaceId, { path: filePath, content }); setSavedContent(content); await refreshDiff(workspaceId); setNotice('파일이 저장되었습니다.') }) }} onClose={() => setViewerOpen(false)} onOpenFile={openFile} /></div>}</div>
       <button data-ui="coding-viewer-sidebar-toggle-btn" type="button" onClick={() => setSidebarOpen(previous => !previous)} title="작업 목록 열기" aria-label="작업 목록 열기" aria-expanded={sidebarOpen} className={`absolute left-2 top-2 z-10 rounded-md border border-line bg-white p-2 text-slate-600 lg:hidden ${viewerOpen ? 'md:hidden' : 'hidden'}`}><Menu size={17} /></button>
     </div>
+    {modelModalOpen && workspace && <CodingModelModal key={workspace.id} workspace={workspace} models={models} onSave={saveModelConfig} onClose={() => setModelModalOpen(false)} />}
   </div>
 }

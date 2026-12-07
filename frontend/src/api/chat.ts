@@ -18,6 +18,7 @@ export const chatApi = {
   getRoom: (roomId: string): Promise<ChatRoom> => request(roomPath(roomId)),
   createRoom: (body: CreateRoomRequest): Promise<CreateRoomResult> => request('/api/chat/rooms', 'POST', body),
   updateRoom: (roomId: string, body: UpdateRoomRequest): Promise<ChatRoom> => request(roomPath(roomId), 'PATCH', body),
+  declineToolApproval: (roomId: string, messageIndex: number): Promise<ChatRoom> => request(`${roomPath(roomId)}/messages/${messageIndex}/tool-approval`, 'POST', { action: 'decline' }),
   deleteRoom: (roomId: string): Promise<DeleteRoomResult> => request(roomPath(roomId), 'DELETE'),
   cancel: (roomId: string): Promise<ChatCancelResult> => request(`${roomPath(roomId)}/cancel`, 'POST'),
 }

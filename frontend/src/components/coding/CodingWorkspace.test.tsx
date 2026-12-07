@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
 import type { CodingState, CodingTask, DiffResult, OllamaStatus } from '../../types'
 import { CodingWorkspace } from './CodingWorkspace'
@@ -10,7 +10,7 @@ const taskPath = `${workspacePath}/tasks/task-1`
 const filePath = 'src/main.py'
 const original = 'print("old")\n'
 const edited = 'print("new")\n'
-const status: OllamaStatus = { connected: true, message: 'connected', models: ['gemma4:12b'] }
+const status: OllamaStatus = { connected: true, message: 'connected', models: ['gemma4:12b', 'local-model:latest'] }
 const health: ReturnType<typeof useOllamaHealth> = {
   status,
   error: null,
@@ -30,11 +30,12 @@ function jsonResponse(body: unknown, statusCode = 200) {
   return new Response(JSON.stringify(body), { status: statusCode, headers: { 'Content-Type': 'application/json' } })
 }
 
-function fixture(options: { holdRun?: boolean; cancelConflict?: boolean; diffConflictAfterCancel?: boolean } = {}) {
+function fixture(options: { holdRun?: boolean; cancelConflict?: boolean; diffConflictAfterCancel?: boolean; modelSaveFails?: boolean } = {}) {
   const task = makeTask()
   const state: CodingState = {
     version: 1, active_workspace_id: 'ws', workspaces: {
-      ws: { id: 'ws', name: '프로젝트', root_path: 'F:/project', active_task_id: task.id, tasks: { [task.id]: task }, created_at: '', updated_at: '' },
+      ws: { id: 'ws', name: '프로젝트', root_path: 'F:/project', connected: true, coding_model_config: { plan_model: 'gemma4:12b', act_model: 'gemma4:12b' }, active_task_id: task.id, tasks: { [task.id]: task }, created_at: '', updated_at: '' },
+      disconnected: { id: 'disconnected', name: '연결 해제된 프로젝트', root_path: 'F:/old', connected: false, coding_model_config: { plan_model: 'gemma4:12b', act_model: 'gemma4:12b' }, active_task_id: '', tasks: {}, created_at: '', updated_at: '' },
     },
   }
   let content = original
@@ -50,6 +51,11 @@ function fixture(options: { holdRun?: boolean; cancelConflict?: boolean; diffCon
     calls.push({ url, method, body })
 
     if (url === '/api/coding/state' && method === 'GET') return jsonResponse(state)
+    if (url === `${workspacePath}/model-config` && method === 'PATCH') {
+      if (options.modelSaveFails) return jsonResponse({ detail: '모델 저장 실패' }, 500)
+      workspace.coding_model_config = body
+      return jsonResponse(workspace)
+    }
     if (url === `${workspacePath}/tree` && method === 'GET') return jsonResponse({ tree: 'project/\n  src/\n    main.py\n    image.png [Asset, 1 KB]' })
     if (url === `${workspacePath}/file?path=${encodeURIComponent(filePath)}` && method === 'GET') return jsonResponse({ path: filePath, content, line_count: 1 })
     if (url === `${workspacePath}/file` && method === 'PUT') {
@@ -118,6 +124,10 @@ async function openWorkspace() {
   await waitFor(() => expect(screen.getByRole('button', { name: '새 작업' }).hasAttribute('disabled')).toBe(false))
 }
 
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+})
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -125,6 +135,61 @@ afterEach(() => {
 })
 
 describe('CodingWorkspace', () => {
+  it('saves workspace model settings and retains them on reopening', async () => {
+    const { calls } = fixture()
+    await openWorkspace()
+    expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '워크플로 모드' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '모델 설정' }))
+    const dialog = screen.getByRole('dialog', { name: '모델 설정' })
+    expect(within(dialog).getByText('프로젝트')).toBeTruthy()
+    expect(within(dialog).getByText(/\.key\.tomato/)).toBeTruthy()
+    fireEvent.change(within(dialog).getByLabelText('Plan 모델'), { target: { value: 'ollama:local-model:latest' } })
+    fireEvent.change(within(dialog).getByLabelText('Act 모델'), { target: { value: 'coder:qwen2.5-coder:14b' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '모델 설정' })).toBeNull())
+    expect(calls).toContainEqual({ url: `${workspacePath}/model-config`, method: 'PATCH', body: { plan_model: 'ollama:local-model:latest', act_model: 'coder:qwen2.5-coder:14b' } })
+    expect(calls.some(call => call.url === taskPath && call.method === 'PATCH')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '워크플로 모드' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '모델 설정' }))
+    expect((screen.getByLabelText('Plan 모델') as HTMLSelectElement).value).toBe('ollama:local-model:latest')
+    expect((screen.getByLabelText('Act 모델') as HTMLSelectElement).value).toBe('coder:qwen2.5-coder:14b')
+  })
+
+  it('keeps the draft and error on save failure and discards it on cancel', async () => {
+    const { calls } = fixture({ modelSaveFails: true })
+    await openWorkspace()
+    fireEvent.click(screen.getByRole('button', { name: '워크플로 모드' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '모델 설정' }))
+    fireEvent.change(screen.getByLabelText('Plan 모델'), { target: { value: 'ollama:local-model:latest' } })
+    fireEvent.click(screen.getByRole('button', { name: '저장' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('모델 저장 실패')
+    expect((screen.getByLabelText('Plan 모델') as HTMLSelectElement).value).toBe('ollama:local-model:latest')
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    fireEvent.click(screen.getByRole('button', { name: '워크플로 모드' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '모델 설정' }))
+    expect((screen.getByLabelText('Plan 모델') as HTMLSelectElement).value).toBe('gemma4:12b')
+    fireEvent.keyDown(screen.getByRole('dialog', { name: '모델 설정' }), { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '모델 설정' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '워크플로 모드' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '모델 설정' }))
+    const overlay = document.querySelector<HTMLElement>('[data-ui="coding-model-overlay"]')!
+    fireEvent.click(overlay)
+    expect(screen.queryByRole('dialog', { name: '모델 설정' })).toBeNull()
+    expect(calls.filter(call => call.url === `${workspacePath}/model-config`)).toHaveLength(1)
+  })
+
+  it('hides disconnected workspaces and changes workflow mode through the menu', async () => {
+    const { calls } = fixture()
+    await openWorkspace()
+    fireEvent.click(screen.getByRole('button', { name: '워크스페이스 설정' }))
+    expect(screen.queryByRole('button', { name: '연결 해제된 프로젝트' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '워크플로 모드' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Act' }))
+    await waitFor(() => expect(calls).toContainEqual({ url: taskPath, method: 'PATCH', body: { workflow_mode: 'auto_act' } }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '워크플로 모드' }).textContent).toContain('Act'))
+  })
+
   it('initializes state and opens a text file from the project tree', async () => {
     const { calls } = fixture()
     await openWorkspace()

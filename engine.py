@@ -93,13 +93,18 @@ def preflight_node(state: AgentState) -> dict:
     }
     missing_tool = state.get("missing_tool")
     tool_label = tool_labels.get(missing_tool, "요청하신 작업")
+    original_message = next((item for item in reversed(state.get("messages", [])) if isinstance(item, HumanMessage)), None)
     message = AIMessage(
         content=(
             f"요청하신 작업을 수행하려면 **[{tool_label}]** 도구가 필요합니다. "
-            "현재 채팅방에는 해당 도구가 비활성화되어 있으니, "
-            "사이드바 설정에서 도구를 추가하거나 해당 도구가 켜진 채팅방에서 "
-            "다시 요청해 주세요."
-        )
+            "이 채팅방에 도구를 활성화하고 계속 진행할까요?"
+        ),
+        additional_kwargs={"tool_approval": {
+            "status": "pending",
+            "required_tools": [missing_tool],
+            "required_tool_labels": [tool_label],
+            "original_prompt": original_message.content if original_message else "",
+        }},
     )
     return {"messages": [message]}
 
@@ -589,6 +594,7 @@ def run_agent_engine(
                     message = payload["preflight_node"]["messages"][-1]
                     for stream_event in consume_text(message.content, flush=True):
                         yield stream_event
+                    yield {"type": "tool_approval", "tool_approval": message.additional_kwargs["tool_approval"]}
                 elif "tools" in payload:
                     for tool_msg in payload["tools"]["messages"]:
                         yield {

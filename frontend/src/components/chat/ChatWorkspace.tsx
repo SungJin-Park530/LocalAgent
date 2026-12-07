@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Menu, MessageSquare, MoreVertical, Pencil, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, LoaderCircle, Menu, MessageSquare, MoreVertical, Pencil, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
 import { chatApi } from '../../api/chat'
 import { useChatStream } from '../../hooks/useChatStream'
 import { useSidebarDrawer } from '../../hooks/useSidebarDrawer'
@@ -40,7 +40,7 @@ function Blocks({ blocks, isUser }: { blocks: ChatBlock[]; isUser: boolean }) {
   })}</div>
 }
 
-function Message({ message }: { message: ChatMessage }) {
+function Message({ message, showApproval = false, approvalBusy = false, onApproval }: { message: ChatMessage; showApproval?: boolean; approvalBusy?: boolean; onApproval?: (action: 'approve' | 'decline') => void }) {
   if ('type' in message) return <div className="ml-9 max-w-3xl"><details className="rounded border border-slate-200 bg-white text-sm">
     <summary className="cursor-pointer px-3 py-2 font-medium text-slate-600">도구: {message.name}</summary>
     <pre className="whitespace-pre-wrap break-all border-t border-slate-200 px-3 py-2 text-slate-600">{formatValue(message.content)}</pre>
@@ -54,6 +54,11 @@ function Message({ message }: { message: ChatMessage }) {
       <div className={`rounded-md border px-4 py-3 text-sm leading-6 shadow-xs ${isUser ? 'border-[#BAE6FD] bg-[#F0F9FF] text-slate-900' : 'border-line bg-white text-slate-800'}`}>
         {message.content && (isUser ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <MarkdownRenderer content={message.content} />)}
         {message.blocks && <Blocks blocks={message.blocks} isUser={isUser} />}
+        {message.tool_approval?.status === 'pending' && showApproval && <div data-ui="tool-approval-actions" className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+          <span className="group relative"><button data-ui="tool-approve-btn" type="button" disabled={approvalBusy} onClick={() => onApproval?.('approve')} title="이 채팅방 설정에 해당 도구가 영구적으로 추가되며, 채팅방 설정에서 언제든 다시 변경할 수 있습니다." className="flex items-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-amber-400 disabled:opacity-50">{approvalBusy && <LoaderCircle size={14} className="animate-spin" />}예, 활성화하고 진행</button><span role="tooltip" className="pointer-events-none absolute bottom-full left-0 z-20 mb-2 hidden w-64 max-w-[70vw] rounded bg-slate-800 px-2 py-1.5 text-xs font-normal text-white shadow-lg group-hover:block group-focus-within:block">이 채팅방 설정에 해당 도구가 영구적으로 추가되며, 채팅방 설정에서 언제든 다시 변경할 수 있습니다.</span></span>
+          <button data-ui="tool-decline-btn" type="button" disabled={approvalBusy} onClick={() => onApproval?.('decline')} title="도구를 켜지 않고 작업을 취소합니다." className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">아니오</button>
+        </div>}
+        {(message.tool_approval?.status === 'approved' || message.tool_approval?.status === 'declined') && <div data-ui="tool-approval-badge" className={`mt-3 flex items-start gap-1.5 border-t border-slate-200 pt-3 text-xs ${message.tool_approval.status === 'approved' ? 'text-emerald-700' : 'text-slate-500'}`}>{message.tool_approval.status === 'approved' ? <><Check size={14} className="shrink-0" /><span>{message.tool_approval.required_tool_labels.join(', ')} 도구가 채팅방에 영구 활성화되었습니다</span></> : <><X size={14} className="shrink-0" /><span>도구 활성화를 취소했습니다</span></>}</div>}
       </div>
     </div>
   </div>
@@ -64,7 +69,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
   const [rooms, setRooms] = useState<Record<string, ChatRoom>>({})
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  const [pendingMessage, setPendingMessage] = useState<{ roomId: string; content: string } | null>(null)
+  const [pendingMessage, setPendingMessage] = useState<{ roomId: string; content: string | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -253,6 +258,35 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     })()
   }
 
+  function decideApproval(messageIndex: number, action: 'approve' | 'decline') {
+    if (!activeRoomId || operation.current || pendingMessage) return
+    const roomId = activeRoomId
+    if (action === 'decline') {
+      void mutate(async () => {
+        const room = await chatApi.declineToolApproval(roomId, messageIndex)
+        if (mounted.current) setRooms(previous => ({ ...previous, [roomId]: room }))
+      })
+      return
+    }
+    operation.current = true
+    cancelPromise.current = null
+    cancelledRun.current = false
+    setBusy(true)
+    setError(null)
+    setPendingMessage({ roomId, content: null })
+    void (async () => {
+      try { await stream.approve(roomId, messageIndex) }
+      catch (reason) { if (mounted.current) setError(errorText(reason)) }
+      finally {
+        if (cancelPromise.current) await cancelPromise.current
+        try { await reloadRoom(roomId) }
+        catch (reason) { if (mounted.current) setError(previous => [previous, `대화 기록을 불러오지 못했습니다: ${errorText(reason)}`].filter(Boolean).join('\n')) }
+        operation.current = false
+        if (mounted.current) { setBusy(false); setCancelling(false) }
+      }
+    })()
+  }
+
   function cancelStream() {
     if (cancelPromise.current || !stream.isRunning) return
     cancelledRun.current = true
@@ -311,8 +345,8 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
       <div ref={messagesContainer} data-ui="chat-message-stream" onScroll={event => { const container = event.currentTarget; followMessages.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 24 }} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         <div ref={messagesContent} className="mx-auto flex min-h-full max-w-4xl flex-col gap-5">
           {activeRoom && activeRoom.messages.length === 0 && !liveMessage && <div data-ui="chat-empty-placeholder" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><h2 className="text-sm font-semibold text-slate-700">대화를 시작해보세요</h2><p className="max-w-md text-sm">질문하거나 방 메뉴에서 필요한 도구를 켜서 파일, 웹, 브라우저 작업을 요청할 수 있습니다.</p></div>}
-          {activeRoom?.messages.map((message, index) => <Message key={index} message={message} />)}
-          {liveMessage && <><Message message={{ role: 'user', content: liveMessage.content }} /><Message message={{ role: 'assistant', blocks: stream.blocks }} /></>}
+          {activeRoom?.messages.map((message, index) => <Message key={index} message={message} showApproval={index === activeRoom.messages.length - 1 && !stream.isRunning && !liveMessage} approvalBusy={busy} onApproval={action => decideApproval(index, action)} />)}
+          {liveMessage && <>{liveMessage.content !== null && <Message message={{ role: 'user', content: liveMessage.content }} />}{liveMessage.content === null && stream.blocks.length === 0 && <div data-ui="tool-approval-loading" role="status" className="ml-9 flex items-center gap-2 text-sm text-slate-500"><LoaderCircle size={16} className="animate-spin" />도구를 활성화하고 요청을 처리하는 중</div>}<Message message={{ role: 'assistant', blocks: stream.blocks }} /></>}
           {!loading && !activeRoom && <p className="text-center text-sm text-slate-500">채팅을 선택하거나 새 채팅을 만드세요.</p>}
           <div ref={messagesEnd} />
         </div>
