@@ -19,6 +19,7 @@ export interface CodingChatPaneProps {
   onCancel: () => void
   onWorkflowChange: (mode: WorkflowMode) => void
   onOpenSidebar: () => void
+  sidebarOpen?: boolean
   onOpenViewer: () => void
   viewerOpen: boolean
 }
@@ -81,7 +82,7 @@ function MessageBubble({ role, content, steps }: { role: 'user' | 'assistant'; c
   </div>
 }
 
-export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenSidebar, onOpenViewer, viewerOpen }: CodingChatPaneProps) {
+export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenSidebar, onOpenViewer, viewerOpen, sidebarOpen = false }: CodingChatPaneProps) {
   const [draft, setDraft] = useState('')
   const messagesContainer = useRef<HTMLDivElement>(null)
   const messagesContent = useRef<HTMLDivElement>(null)
@@ -109,7 +110,7 @@ export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalRes
 
   return <section data-ui="coding-chat-pane" aria-label="코딩 대화" className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-line bg-white px-3 sm:px-5">
-      <button type="button" title="작업 목록 열기" aria-label="작업 목록 열기" onClick={onOpenSidebar} className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><Menu size={19} /></button>
+      <button data-ui="coding-sidebar-toggle-btn" type="button" title="작업 목록 열기" aria-label="작업 목록 열기" aria-expanded={sidebarOpen} onClick={onOpenSidebar} className="rounded-md p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><Menu size={19} /></button>
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-sm font-semibold text-slate-800">{task?.title || '코딩 워크스페이스'}</h1>
         <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><span className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-sky-500' : task ? 'bg-emerald-500' : 'bg-slate-300'}`} />{isRunning ? '실행 중' : task?.pending_plan ? '계획 승인 대기' : task?.messages.length ? '완료' : task ? '대기 중' : '작업 없음'}</div>
@@ -118,7 +119,7 @@ export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalRes
       <button type="button" title={viewerOpen ? '파일 뷰어 닫기' : '파일 뷰어 열기'} aria-label={viewerOpen ? '파일 뷰어 닫기' : '파일 뷰어 열기'} aria-pressed={viewerOpen} onClick={onOpenViewer} className={`rounded-md p-2 ${viewerOpen ? 'bg-sky-50 text-arc' : 'text-slate-500 hover:bg-slate-100'}`}><PanelRight size={19} /></button>
     </header>
 
-    {!task ? <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><p className="text-sm">워크스페이스와 작업을 선택해 주세요.</p><button type="button" onClick={onOpenSidebar} title="작업 목록 열기" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">작업 목록 열기</button></div> : <>
+    {!task ? <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><p className="text-sm">워크스페이스와 작업을 선택해 주세요.</p><button type="button" onClick={onOpenSidebar} title="작업 목록 열기" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 lg:hidden">작업 목록 열기</button></div> : <>
       <div ref={messagesContainer} data-ui="coding-message-stream" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" aria-live="polite">
         <div ref={messagesContent} className="mx-auto max-w-4xl space-y-6">
           {messages.length === 0 && !hasLive && <div className="py-16 text-center text-sm text-slate-400">새 작업을 시작해 보세요.</div>}

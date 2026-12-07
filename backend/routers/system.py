@@ -27,6 +27,9 @@ def _pick_folder() -> str | None:
     root = tk.Tk()
     try:
         root.withdraw()
+        root.attributes("-topmost", True)
+        root.lift()
+        root.focus_force()
         return filedialog.askdirectory(parent=root) or None
     finally:
         root.destroy()

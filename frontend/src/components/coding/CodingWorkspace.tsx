@@ -4,6 +4,7 @@ import { ApiError } from '../../api/client'
 import { codingApi } from '../../api/coding'
 import { systemApi } from '../../api/system'
 import { useCodingAgentStream } from '../../hooks/useCodingAgentStream'
+import { useSidebarDrawer } from '../../hooks/useSidebarDrawer'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
 import type { CodingState, DiffResult, UpdateTaskRequest } from '../../types'
 import { StickyHeader } from '../layout/StickyHeader'
@@ -28,12 +29,13 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
   const [workspaceId, setWorkspaceId] = useState('')
   const [taskId, setTaskId] = useState('')
   const [tree, setTree] = useState('')
+  const [treeRevision, setTreeRevision] = useState(0)
   const [diff, setDiff] = useState<DiffResult>(emptyDiff)
   const [filePath, setFilePath] = useState<string | null>(null)
   const [content, setContent] = useState('')
   const [savedContent, setSavedContent] = useState('')
   const [viewerOpen, setViewerOpen] = useState(true)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useSidebarDrawer()
   const [busy, setBusy] = useState(false)
   const [livePrompt, setLivePrompt] = useState<string | null>(null)
   const [showLive, setShowLive] = useState(false)
@@ -114,6 +116,13 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
     return () => { active = false }
   }, [workspaceId])
 
+  useEffect(() => {
+    if (!workspaceId) return
+    let active = true
+    codingApi.getTree(workspaceId).then(result => { if (active) setTree(result.tree) }).catch(reason => { if (active) setError(message(reason)) })
+    return () => { active = false }
+  }, [workspaceId, treeRevision])
+
   function selectWorkspace(id: string) {
     if (!confirmDiscard()) return
     setWorkspaceId(id)
@@ -135,6 +144,7 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
 
   function openFile(path: string) {
     if (path !== filePath && !confirmDiscard()) return
+    setSidebarOpen(false)
     void perform(() => loadFile(workspaceId, path))
   }
 
@@ -192,10 +202,10 @@ export function CodingWorkspace({ health }: { health: ReturnType<typeof useOllam
     {(error || notice) && <div role={error ? 'alert' : 'status'} className={`flex items-center gap-2 border-b px-4 py-2 text-xs ${error ? 'border-red-200 bg-red-50 text-red-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}><span className="min-w-0 flex-1 break-words">{error || notice}</span><button type="button" aria-label="알림 닫기" title="알림 닫기" onClick={() => { setError(null); setNotice(null) }}><X size={15} /></button></div>}
     <div className="relative flex min-h-0 flex-1">
       {sidebarOpen && <button type="button" aria-label="사이드바 닫기" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-30 bg-black/30 lg:hidden" />}
-      <div className={`absolute inset-y-0 left-0 z-40 lg:static lg:z-auto ${sidebarOpen ? 'block' : 'hidden lg:block'}`}><CodingSidebar workspaces={state?.workspaces ?? {}} workspace={workspace} task={task} busy={busy} tree={tree} onClose={() => setSidebarOpen(false)} onSelectWorkspace={selectWorkspace} onPickFolder={() => { if (!confirmDiscard()) return; void perform(async () => { const result = await systemApi.pickFolder(); if (result.path) { const selected = await codingApi.createWorkspace({ root_path: result.path }); await reloadState(selected.id, selected.active_task_id) } }) }} onRemoveWorkspace={() => { if (!workspace || !confirmDiscard() || !window.confirm('워크스페이스 연결을 해제하시겠습니까?')) return; void perform(async () => { await codingApi.deleteWorkspace(workspaceId); await reloadState('', '') }) }} onCreateTask={() => { if (!workspace) return; void perform(async () => { const created = await codingApi.createTask(workspaceId, {}); await reloadState(workspaceId, created.id); setShowLive(false); setLivePrompt(null) }) }} onSelectTask={selectTask} onRenameTask={(id, title) => updateTask({ title }, id)} onDeleteTask={id => { if (!window.confirm('작업을 삭제하시겠습니까?')) return; void perform(async () => { await codingApi.deleteTask(workspaceId, id); await reloadState(workspaceId, id === taskId ? '' : taskId); setShowLive(false); setLivePrompt(null) }) }} onRefreshTree={() => { if (workspace) void perform(async () => setTree((await codingApi.getTree(workspaceId)).tree)) }} onOpenFile={openFile} onPinFile={path => { if (task && !task.pinned_files.includes(path)) updateTask({ pinned_files: [...task.pinned_files, path] }) }} onUnpinFile={path => { if (task) updateTask({ pinned_files: task.pinned_files.filter(item => item !== path) }) }} /></div>
-      <div className="flex min-w-0 flex-1"><div className={`${viewerOpen ? 'hidden md:block' : 'block'} min-w-0 flex-1`}><CodingChatPane task={task} isRunning={stream.isRunning} stepsLog={showLive ? stream.stepsLog : []} livePrompt={showLive ? livePrompt : null} finalResponse={showLive ? stream.finalResponse : null} openFile={filePath} busy={busy} onRun={run} onCancel={cancel} onWorkflowChange={mode => updateTask({ workflow_mode: mode })} onOpenSidebar={() => setSidebarOpen(true)} onOpenViewer={() => setViewerOpen(!viewerOpen)} viewerOpen={viewerOpen} /></div>
+      <div className={`absolute inset-y-0 left-0 z-40 lg:static lg:z-auto ${sidebarOpen ? 'block' : 'hidden lg:block'}`}><CodingSidebar workspaces={state?.workspaces ?? {}} workspace={workspace} task={task} busy={busy} tree={tree} onClose={() => setSidebarOpen(false)} onSelectWorkspace={selectWorkspace} onPickFolder={() => { if (!confirmDiscard()) return; void perform(async () => { const result = await systemApi.pickFolder(); if (result.path) { const selected = await codingApi.createWorkspace({ root_path: result.path }); await reloadState(selected.id, selected.active_task_id); if (selected.id === workspaceId) setTreeRevision(revision => revision + 1) } }) }} onRemoveWorkspace={() => { if (!workspace || !confirmDiscard() || !window.confirm('워크스페이스 연결을 해제하시겠습니까?')) return; void perform(async () => { await codingApi.deleteWorkspace(workspaceId); await reloadState('', '') }) }} onCreateTask={title => { if (!workspace) return; void perform(async () => { const created = await codingApi.createTask(workspaceId, title ? { title } : {}); await reloadState(workspaceId, created.id); setShowLive(false); setLivePrompt(null) }) }} onSelectTask={selectTask} onRenameTask={(id, title) => updateTask({ title }, id)} onDeleteTask={id => { if (!window.confirm('작업을 삭제하시겠습니까?')) return; void perform(async () => { await codingApi.deleteTask(workspaceId, id); await reloadState(workspaceId, id === taskId ? '' : taskId); setShowLive(false); setLivePrompt(null) }) }} onRefreshTree={() => { if (workspace) void perform(async () => setTree((await codingApi.getTree(workspaceId)).tree)) }} onOpenFile={openFile} onPinFile={path => { if (task && !task.pinned_files.includes(path)) updateTask({ pinned_files: [...task.pinned_files, path] }) }} onUnpinFile={path => { if (task) updateTask({ pinned_files: task.pinned_files.filter(item => item !== path) }) }} /></div>
+      <div className="flex min-w-0 flex-1"><div className={`${viewerOpen ? 'hidden md:block' : 'block'} min-w-0 flex-1`}><CodingChatPane task={task} isRunning={stream.isRunning} stepsLog={showLive ? stream.stepsLog : []} livePrompt={showLive ? livePrompt : null} finalResponse={showLive ? stream.finalResponse : null} openFile={filePath} busy={busy} onRun={run} onCancel={cancel} onWorkflowChange={mode => updateTask({ workflow_mode: mode })} onOpenSidebar={() => setSidebarOpen(previous => !previous)} onOpenViewer={() => setViewerOpen(!viewerOpen)} viewerOpen={viewerOpen} sidebarOpen={sidebarOpen} /></div>
         {viewerOpen && <div className="w-full min-w-0 md:w-[42%] md:min-w-[280px] md:max-w-[620px]"><CodeDiffViewerPane filePath={filePath} content={content} originalContent={savedContent} fileDiff={diff.files.find(item => item.file_path === filePath)} diffFiles={diff.files} busy={busy} onChange={setContent} onSave={() => { if (!filePath) return; void perform(async () => { await codingApi.saveFile(workspaceId, { path: filePath, content }); setSavedContent(content); await refreshDiff(workspaceId); setNotice('파일이 저장되었습니다.') }) }} onClose={() => setViewerOpen(false)} onOpenFile={openFile} /></div>}</div>
-      <button type="button" onClick={() => setSidebarOpen(true)} title="작업 목록 열기" aria-label="작업 목록 열기" className={`absolute left-2 top-2 z-10 rounded-md border border-line bg-white p-2 text-slate-600 lg:hidden ${viewerOpen ? 'md:hidden' : 'hidden'}`}><Menu size={17} /></button>
+      <button data-ui="coding-viewer-sidebar-toggle-btn" type="button" onClick={() => setSidebarOpen(previous => !previous)} title="작업 목록 열기" aria-label="작업 목록 열기" aria-expanded={sidebarOpen} className={`absolute left-2 top-2 z-10 rounded-md border border-line bg-white p-2 text-slate-600 lg:hidden ${viewerOpen ? 'md:hidden' : 'hidden'}`}><Menu size={17} /></button>
     </div>
   </div>
 }

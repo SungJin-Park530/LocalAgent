@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Menu, MessageSquare, MoreVertical, Pencil, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
 import { chatApi } from '../../api/chat'
 import { useChatStream } from '../../hooks/useChatStream'
+import { useSidebarDrawer } from '../../hooks/useSidebarDrawer'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
 import type { ChatBlock, ChatMessage, ChatRoom, JsonValue } from '../../types'
 import { StickyHeader } from '../layout/StickyHeader'
@@ -68,7 +69,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
   const [cancelling, setCancelling] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useSidebarDrawer()
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null)
   const [roomName, setRoomName] = useState('')
   const [roomMenu, setRoomMenu] = useState<{ roomId: string; top: number; left: number } | null>(null)
@@ -97,6 +98,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     }
     function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault()
         setRoomMenu(null)
         menuTrigger.current?.focus()
       } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -270,18 +272,18 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
   const liveMessage = pendingMessage?.roomId === activeRoomId ? pendingMessage : null
 
   return <div className="flex h-full min-h-0 overflow-hidden bg-slate-50 text-slate-900">
-    {sidebarOpen && <button type="button" className="fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setSidebarOpen(false)} aria-label="사이드바 닫기" title="사이드바 닫기" />}
-    <aside data-ui="side-chats-panel" className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform md:static md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`} aria-label="채팅 사이드바">
+    {sidebarOpen && <button type="button" className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setSidebarOpen(false)} aria-label="사이드바 닫기" title="사이드바 닫기" />}
+    <aside data-ui="side-chats-panel" className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`} aria-label="채팅 사이드바">
       <div data-ui="side-chats-header" className="flex h-16 items-center gap-2 border-b border-slate-200 px-4">
         <span className="flex-1 text-[11px] font-bold text-slate-500">CHATS</span>
         <button data-ui="chat-room-create-btn" type="button" onClick={() => setSettings({ mode: 'create' })} disabled={busy || loading || !!pendingMessage} className="flex h-9 items-center gap-1.5 rounded-md border border-stark bg-white px-2.5 text-sm font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-40" title="새 채팅" aria-label="새 채팅"><Plus size={16} /> 새 채팅</button>
-        <button type="button" onClick={() => setSidebarOpen(false)} className="rounded p-2 text-slate-500 hover:bg-slate-100 md:hidden" title="사이드바 닫기" aria-label="사이드바 닫기"><X size={17} /></button>
+        <button data-ui="chat-sidebar-close-btn" type="button" onClick={() => setSidebarOpen(false)} className="rounded p-2 text-slate-500 hover:bg-slate-100 lg:hidden" title="사이드바 닫기" aria-label="사이드바 닫기"><X size={17} /></button>
       </div>
       <div data-ui="side-chats-list" className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
         {loading && <p className="px-2 text-sm text-slate-500">채팅을 불러오는 중...</p>}
         {!loading && Object.entries(rooms).map(([roomId, room]) => <div key={roomId} className={`group mb-1 flex min-w-0 items-center gap-1 rounded-md ${roomId === activeRoomId ? 'border-l-2 border-stark bg-amber-50 text-amber-800' : 'border-l-2 border-transparent hover:bg-slate-50'}`}>
           {editingRoomId === roomId ? <form className="flex min-w-0 flex-1 items-center gap-1 p-1" onSubmit={event => { event.preventDefault(); renameRoom(roomId) }}>
-            <input autoFocus aria-label="채팅 이름" value={roomName} onChange={event => setRoomName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setEditingRoomId(null) }} className="min-w-0 flex-1 rounded border border-sky-300 bg-white px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-sky-200" />
+            <input autoFocus aria-label="채팅 이름" value={roomName} onChange={event => setRoomName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setEditingRoomId(null) } }} className="min-w-0 flex-1 rounded border border-sky-300 bg-white px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-sky-200" />
             <button type="submit" disabled={busy} className="rounded p-1.5 hover:bg-white disabled:opacity-40" title="이름 저장" aria-label="이름 저장"><Check size={15} /></button>
             <button type="button" onClick={() => setEditingRoomId(null)} className="rounded p-1.5 hover:bg-white" title="이름 변경 취소" aria-label="이름 변경 취소"><X size={15} /></button>
           </form> : <>
@@ -304,7 +306,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     </div>, document.body)}
     {settings && (settings.mode === 'create' || rooms[settings.roomId]) && <ChatRoomSettingsModal mode={settings.mode} room={settings.mode === 'edit' ? rooms[settings.roomId] : undefined} availableModels={health.status?.models ?? []} onSave={saveSettings} onClose={() => setSettings(null)} />}
     <main data-ui="chat-main-pane" className="flex min-w-0 flex-1 flex-col">
-      <StickyHeader breadcrumb={activeRoom?.name ?? '채팅'} actions={<><button data-ui="chat-room-settings-btn" type="button" disabled={!activeRoomId || busy || !!pendingMessage} onClick={() => { if (activeRoomId) setSettings({ mode: 'edit', roomId: activeRoomId }) }} className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Settings2 size={15} />채팅방 설정</button><button type="button" onClick={() => setSidebarOpen(true)} className="rounded p-2 text-slate-600 hover:bg-slate-100 md:hidden" title="채팅 목록 열기" aria-label="채팅 목록 열기"><Menu size={19} /></button></>} />
+      <StickyHeader breadcrumb={activeRoom?.name ?? '채팅'} actions={<><button data-ui="chat-room-settings-btn" type="button" disabled={!activeRoomId || busy || !!pendingMessage} onClick={() => { if (activeRoomId) setSettings({ mode: 'edit', roomId: activeRoomId }) }} className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Settings2 size={15} />채팅방 설정</button><button data-ui="chat-sidebar-toggle-btn" type="button" onClick={() => setSidebarOpen(previous => !previous)} className="rounded p-2 text-slate-600 hover:bg-slate-100 lg:hidden" title="채팅 목록 열기" aria-label="채팅 목록 열기" aria-expanded={sidebarOpen}><Menu size={19} /></button></>} />
       {error && <div role="alert" className="flex items-start gap-3 border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><span className="min-w-0 flex-1 break-words">{error}</span><button type="button" onClick={() => setError(null)} title="오류 닫기" aria-label="오류 닫기" className="rounded p-1 hover:bg-red-100"><X size={15} /></button></div>}
       <div ref={messagesContainer} data-ui="chat-message-stream" onScroll={event => { const container = event.currentTarget; followMessages.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 24 }} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         <div ref={messagesContent} className="mx-auto flex min-h-full max-w-4xl flex-col gap-5">
