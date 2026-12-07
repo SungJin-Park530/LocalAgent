@@ -72,9 +72,9 @@ export function NavigationRail({ mode, onModeChange, health }: NavigationRailPro
 
   return (
     <>
-    <aside className="relative z-30 flex min-h-full w-[68px] shrink-0 flex-col items-center border-r border-line bg-rail py-4">
+    <aside data-ui="nav-rail" className="relative z-30 flex min-h-full w-[68px] shrink-0 flex-col items-center border-r border-line bg-rail py-4">
       <div ref={triggerRef} className="relative">
-        <button type="button" title={online ? 'Ollama 연결됨' : 'Ollama 연결 안 됨'} aria-label={online ? 'Ollama 연결됨' : 'Ollama 연결 설정'} aria-expanded={popupOpen} aria-controls={popupId} onClick={event => {
+        <button data-ui="arc-health-indicator" type="button" title={online ? 'Ollama 연결됨' : 'Ollama 연결 안 됨'} aria-label={online ? 'Ollama 연결됨' : 'Ollama 연결 설정'} aria-expanded={popupOpen} aria-controls={popupId} onClick={event => {
           const bounds = event.currentTarget.getBoundingClientRect()
           setPopupPosition({ top: bounds.top, left: bounds.right + 12 })
           setPopupOpen(current => !current)

@@ -8,6 +8,7 @@ import type { ChatBlock, ChatMessage, ChatRoom, JsonValue, ToolGroup } from '../
 import { StickyHeader } from '../layout/StickyHeader'
 import { ArcReactor } from '../layout/NavigationRail'
 import { MarkdownRenderer } from '../common/MarkdownRenderer'
+import { ScrollToBottomButton } from '../common/ScrollToBottomButton'
 
 const profiles = [
   { value: 'gemma4:12b', label: 'gemma4:12b' },
@@ -86,6 +87,9 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
   const liveBlocks = useRef<ChatBlock[]>([])
   const cancelledRun = useRef(false)
   const messagesEnd = useRef<HTMLDivElement>(null)
+  const messagesContainer = useRef<HTMLDivElement>(null)
+  const messagesContent = useRef<HTMLDivElement>(null)
+  const followMessages = useRef(true)
   const activeRoom = activeRoomId ? rooms[activeRoomId] : undefined
   liveBlocks.current = stream.blocks
 
@@ -102,8 +106,13 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
   }, [])
 
   useEffect(() => {
+    followMessages.current = true
     messagesEnd.current?.scrollIntoView?.({ block: 'end' })
-  }, [activeRoomId, activeRoom?.messages, pendingMessage, stream.blocks])
+  }, [activeRoomId])
+
+  useEffect(() => {
+    if (followMessages.current) messagesEnd.current?.scrollIntoView?.({ block: 'end' })
+  }, [activeRoom?.messages, pendingMessage, stream.blocks])
 
   async function mutate(action: () => Promise<void>) {
     if (operation.current) return
@@ -228,13 +237,13 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
 
   return <div className="flex h-full min-h-0 overflow-hidden bg-slate-50 text-slate-900">
     {sidebarOpen && <button type="button" className="fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setSidebarOpen(false)} aria-label="사이드바 닫기" title="사이드바 닫기" />}
-    <aside className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform md:static md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`} aria-label="채팅 사이드바">
-      <div className="flex h-16 items-center gap-2 border-b border-slate-200 px-4">
+    <aside data-ui="side-chats-panel" className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform md:static md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`} aria-label="채팅 사이드바">
+      <div data-ui="side-chats-header" className="flex h-16 items-center gap-2 border-b border-slate-200 px-4">
         <span className="flex-1 text-[11px] font-bold text-slate-500">CHATS</span>
         <button type="button" onClick={createRoom} disabled={busy || loading || !!pendingMessage} className="flex h-9 items-center gap-1.5 rounded-md border border-stark bg-white px-2.5 text-sm font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-40" title="새 채팅" aria-label="새 채팅"><Plus size={16} /> 새 채팅</button>
         <button type="button" onClick={() => setSidebarOpen(false)} className="rounded p-2 text-slate-500 hover:bg-slate-100 md:hidden" title="사이드바 닫기" aria-label="사이드바 닫기"><X size={17} /></button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+      <div data-ui="side-chats-list" className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
         {loading && <p className="px-2 text-sm text-slate-500">채팅을 불러오는 중...</p>}
         {!loading && Object.entries(rooms).map(([roomId, room]) => <div key={roomId} className={`group mb-1 flex min-w-0 items-center gap-1 rounded-md ${roomId === activeRoomId ? 'border-l-2 border-stark bg-amber-50 text-amber-800' : 'border-l-2 border-transparent hover:bg-slate-50'}`}>
           {editingRoomId === roomId ? <form className="flex min-w-0 flex-1 items-center gap-1 p-1" onSubmit={event => { event.preventDefault(); renameRoom(roomId) }}>
@@ -256,18 +265,19 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
       </div>
       <div className="border-t border-slate-200 px-4 py-3 text-[10px] font-semibold text-slate-400">J.A.R.V.I.S. <span className="float-right">LOCAL FIRST</span></div>
     </aside>
-    <main className="flex min-w-0 flex-1 flex-col">
+    <main data-ui="chat-main-pane" className="flex min-w-0 flex-1 flex-col">
       <StickyHeader breadcrumb={activeRoom?.name ?? '채팅'} model={profile} models={profiles} onModelChange={value => { if (!operation.current && !pendingMessage) setProfile(value) }} actions={<button type="button" onClick={() => setSidebarOpen(true)} className="rounded p-2 text-slate-600 hover:bg-slate-100 md:hidden" title="채팅 목록 열기" aria-label="채팅 목록 열기"><Menu size={19} /></button>} />
       {error && <div role="alert" className="flex items-start gap-3 border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><span className="min-w-0 flex-1 break-words">{error}</span><button type="button" onClick={() => setError(null)} title="오류 닫기" aria-label="오류 닫기" className="rounded p-1 hover:bg-red-100"><X size={15} /></button></div>}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-        <div className="mx-auto flex max-w-4xl flex-col gap-5">
+      <div ref={messagesContainer} data-ui="chat-message-stream" onScroll={event => { const container = event.currentTarget; followMessages.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 24 }} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div ref={messagesContent} className="mx-auto flex max-w-4xl flex-col gap-5">
           {activeRoom?.messages.map((message, index) => <Message key={index} message={message} />)}
           {liveMessage && <><Message message={{ role: 'user', content: liveMessage.content }} /><Message message={{ role: 'assistant', blocks: stream.blocks }} /></>}
           {!loading && !activeRoom && <p className="text-center text-sm text-slate-500">채팅을 선택하거나 새 채팅을 만드세요.</p>}
           <div ref={messagesEnd} />
         </div>
       </div>
-      <div className="border-t border-slate-200 bg-white px-4 py-4 sm:px-6">
+      <div data-ui="chat-input-bar" className="relative border-t border-slate-200 bg-white px-4 py-4 sm:px-6">
+        <ScrollToBottomButton containerRef={messagesContainer} contentRef={messagesContent} />
         <div className="mx-auto max-w-4xl">
           {pendingMessage && !busy && <button type="button" onClick={() => void mutate(() => reloadRoom(pendingMessage.roomId))} className="mb-2 text-sm font-medium text-cyan-700 underline" title="대화 기록 다시 불러오기">대화 기록 다시 불러오기</button>}
           <form onSubmit={sendMessage} className="flex items-end gap-2 rounded-lg border border-slate-300 bg-white p-2 focus-within:border-cyan-600 focus-within:ring-2 focus-within:ring-cyan-100">

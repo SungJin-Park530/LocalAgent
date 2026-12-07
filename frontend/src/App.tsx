@@ -14,7 +14,7 @@ export default function App() {
     setMode(next)
   }
 
-  return <div className="flex h-dvh min-h-[420px] overflow-hidden bg-canvas">
+  return <div data-ui="app-shell" className="flex h-dvh min-h-[420px] overflow-hidden bg-canvas">
     <NavigationRail mode={mode} onModeChange={changeMode} health={health} />
     <div className="min-w-0 flex-1 overflow-hidden">
       <div hidden={mode !== 'chat'} className="h-full"><ChatWorkspace health={health} /></div>

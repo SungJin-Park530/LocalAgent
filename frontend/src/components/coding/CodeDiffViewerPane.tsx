@@ -104,7 +104,7 @@ export function CodeDiffViewerPane({
   }
 
   return (
-    <section className="flex h-full min-h-0 min-w-0 flex-col border-l border-slate-200 bg-white text-slate-800" aria-label="코드 및 Diff 뷰어">
+    <section data-ui="coding-viewer-pane" className="flex h-full min-h-0 min-w-0 flex-col border-l border-slate-200 bg-white text-slate-800" aria-label="코드 및 Diff 뷰어">
       <header className="flex min-h-14 items-center gap-3 border-b border-slate-200 px-4">
         <FileCode2 className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
         <div className="min-w-0 flex-1">
@@ -138,7 +138,7 @@ export function CodeDiffViewerPane({
       {filePath ? (
         <>
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2">
-            <div className="flex rounded border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="보기 모드">
+            <div data-ui="coding-viewer-tabs" className="flex rounded border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="보기 모드">
               <button type="button" aria-pressed={mode === 'code'} onClick={() => setMode('code')} title="코드 보기"
                 className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs ${mode === 'code' ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
                 <Code2 className="h-3.5 w-3.5" aria-hidden="true" /> 코드 보기
@@ -165,7 +165,7 @@ export function CodeDiffViewerPane({
           {mode === 'code' ? (
             <Highlight theme={themes.github} code={content} language={language}>
               {({ tokens, getLineProps, getTokenProps }) => (
-                <div className="flex min-h-0 flex-1 overflow-hidden font-mono text-xs leading-5">
+                <div data-ui="coding-code-editor" className="flex min-h-0 flex-1 overflow-hidden font-mono text-xs leading-5">
                   <div ref={gutterRef} aria-hidden="true" className="shrink-0 overflow-hidden border-r border-slate-100 bg-slate-50 px-3 py-3 text-right text-slate-400">
                     {tokens.map((_, index) => <div key={index} className="h-5">{index + 1}</div>)}
                   </div>
@@ -187,7 +187,7 @@ export function CodeDiffViewerPane({
               )}
             </Highlight>
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5" aria-label="줄별 Diff">
+            <div data-ui="coding-diff-viewer" className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5" aria-label="줄별 Diff">
               <Highlight theme={themes.github} code={baseline.replace(/\r\n/g, '\n')} language={language}>
                 {({ tokens: oldTokens, getTokenProps: oldTokenProps }) => (
                   <Highlight theme={themes.github} code={content.replace(/\r\n/g, '\n')} language={language}>

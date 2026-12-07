@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { CheckCircle2, ChevronDown, CircleStop, FileCode2, LoaderCircle, Menu, PanelRight, Send, XCircle } from 'lucide-react'
 import type { CodingFinal } from '../../hooks/useCodingAgentStream'
 import type { CodingStep, CodingTask, JsonValue, WorkflowMode } from '../../types'
 import { ArcReactor } from '../layout/NavigationRail'
 import { MarkdownRenderer } from '../common/MarkdownRenderer'
+import { ScrollToBottomButton } from '../common/ScrollToBottomButton'
 
 export interface CodingChatPaneProps {
   task: CodingTask | undefined
@@ -82,6 +83,8 @@ function MessageBubble({ role, content, steps }: { role: 'user' | 'assistant'; c
 
 export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenSidebar, onOpenViewer, viewerOpen }: CodingChatPaneProps) {
   const [draft, setDraft] = useState('')
+  const messagesContainer = useRef<HTMLDivElement>(null)
+  const messagesContent = useRef<HTMLDivElement>(null)
   const blocked = busy || isRunning
 
   useEffect(() => { setDraft('') }, [task?.id])
@@ -104,7 +107,7 @@ export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalRes
   const messages = Array.isArray(task?.messages) ? task.messages.filter(message => message.role === 'user' || message.role === 'assistant') : []
   const hasLive = Boolean(livePrompt || stepsLog.length || finalResponse || isRunning)
 
-  return <section aria-label="코딩 대화" className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
+  return <section data-ui="coding-chat-pane" aria-label="코딩 대화" className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-line bg-white px-3 sm:px-5">
       <button type="button" title="작업 목록 열기" aria-label="작업 목록 열기" onClick={onOpenSidebar} className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><Menu size={19} /></button>
       <div className="min-w-0 flex-1">
@@ -116,8 +119,8 @@ export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalRes
     </header>
 
     {!task ? <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><p className="text-sm">워크스페이스와 작업을 선택해 주세요.</p><button type="button" onClick={onOpenSidebar} title="작업 목록 열기" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">작업 목록 열기</button></div> : <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" aria-live="polite">
-        <div className="mx-auto max-w-4xl space-y-6">
+      <div ref={messagesContainer} data-ui="coding-message-stream" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" aria-live="polite">
+        <div ref={messagesContent} className="mx-auto max-w-4xl space-y-6">
           {messages.length === 0 && !hasLive && <div className="py-16 text-center text-sm text-slate-400">새 작업을 시작해 보세요.</div>}
           {messages.map((message, index) => message.role === 'user' || message.role === 'assistant' ? <MessageBubble key={index} role={message.role} content={messageText(message.content)} steps={message.steps_log} /> : null)}
           {livePrompt && <MessageBubble role="user" content={livePrompt} />}
@@ -132,7 +135,8 @@ export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalRes
           {task.pending_plan && <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3"><div className="text-sm font-semibold text-amber-900">계획 승인 대기</div><MarkdownRenderer content={task.pending_plan} /><button type="button" title="계획을 승인하고 실행" disabled={blocked} onClick={() => onRun('위 계획을 승인합니다. 계획에 따라 코드를 수정해 주세요.', 'act', true)} className="mt-2 rounded-md bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50">계획 승인 및 실행</button></div>}
         </div>
       </div>
-      <form onSubmit={send} className="shrink-0 border-t border-line bg-white px-4 py-3 sm:px-6">
+      <form data-ui="coding-input-bar" onSubmit={send} className="relative shrink-0 border-t border-line bg-white px-4 py-3 sm:px-6">
+        <ScrollToBottomButton containerRef={messagesContainer} contentRef={messagesContent} />
         <div className="mx-auto max-w-4xl">
           <label htmlFor="coding-prompt" className="sr-only">작업 메시지</label>
           <textarea id="coding-prompt" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={handleKeyDown} disabled={blocked} placeholder="작업을 입력하세요" rows={3} className="block w-full rounded-md border border-line bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 disabled:opacity-50" />

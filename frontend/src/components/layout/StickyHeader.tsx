@@ -11,7 +11,7 @@ export interface StickyHeaderProps {
 
 export function StickyHeader({ breadcrumb, model, models, onModelChange, actions }: StickyHeaderProps) {
   return (
-    <header className="sticky top-0 z-20 flex h-[52px] min-w-0 items-center gap-2 border-b border-line bg-white/90 px-3 backdrop-blur sm:gap-4 sm:px-5">
+    <header data-ui="sticky-header" className="sticky top-0 z-20 flex h-[52px] min-w-0 items-center gap-2 border-b border-line bg-white/90 px-3 backdrop-blur sm:gap-4 sm:px-5">
       <div className="min-w-0 flex-1 truncate text-sm font-medium text-slate-700">{breadcrumb}</div>
       <div className="relative min-w-0 shrink">
         <select

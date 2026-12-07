@@ -27,6 +27,9 @@
 - Add regression tests for business logic or safety-boundary changes, including data-loss prevention, file-sandbox path isolation, AST syntax guards, zero-write prevention, SSE serialization integrity, and API status contracts.
 - Do not add regression tests for visual CSS or layout-only bugs. Follow the Test-Skip Rules above instead.
 
+## Frontend Development Guidelines
+- **UI semantic naming (`data-ui`)**: When creating or modifying meaningful UI containers or regions, including screens, modals, popovers, side panels, headers, card groups, and major buttons, do not rely on Tailwind CSS classes alone. Add an intuitive `kebab-case` `data-ui="<area-role>"` attribute so the element can be identified immediately in browser DevTools and code searches. Examples: `data-ui="image-gen-panel"`, `data-ui="model-swap-banner"`, and `data-ui="workspace-settings-popover"`.
+
 ## Prompt Example Templates
 - Maintain a matching `.md.example` template for each system or functional prompt, including prompts under `prompts/tools/`, `prompts/workflow/`, and `prompts/context_summary.md`.
 - Exception: under `prompts/persona/`, do not create a separate example for each personalized character persona such as `01_persona_*.md`. Keep only `00_persona_general.md.example` and the representative sample `01_persona_name.md.example`.

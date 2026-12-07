@@ -52,9 +52,9 @@ export function CodingSidebar({
   }
 
   return (
-    <aside aria-label="코딩 사이드바" className="flex h-full w-[260px] shrink-0 flex-col overflow-hidden border-r border-line bg-white">
+    <aside data-ui="side-coding-panel" aria-label="코딩 사이드바" className="flex h-full w-[260px] shrink-0 flex-col overflow-hidden border-r border-line bg-white">
       <div className="border-b border-line p-3">
-        <div className="relative rounded-md border border-line bg-slate-50 p-3">
+        <div data-ui="side-coding-workspace-card" className="relative rounded-md border border-line bg-slate-50 p-3">
           <div className="flex items-start gap-2">
             <FolderOpen aria-hidden="true" size={17} className="mt-0.5 shrink-0 text-amber-600" />
             <div className="min-w-0 flex-1">
@@ -65,7 +65,7 @@ export function CodingSidebar({
             {onClose && <button type="button" className={iconButton} title="사이드바 닫기" aria-label="사이드바 닫기" disabled={busy} onClick={onClose}><X size={16} /></button>}
           </div>
           {settingsOpen && (
-            <div className="absolute right-0 top-full z-20 mt-1 w-full rounded-md border border-line bg-white p-2 shadow-lg" aria-label="워크스페이스 설정">
+            <div data-ui="workspace-settings-popover" className="absolute right-0 top-full z-20 mt-1 w-full rounded-md border border-line bg-white p-2 shadow-lg" aria-label="워크스페이스 설정">
               <div className="px-2 py-1 text-xs font-semibold text-slate-500">워크스페이스 전환</div>
               <div className="max-h-40 overflow-y-auto">
                 {Object.values(workspaces).map((item) => (
@@ -86,7 +86,7 @@ export function CodingSidebar({
       <div className="flex min-h-0 flex-1 flex-col p-3">
         <button type="button" disabled={busy || !workspace} onClick={onCreateTask} className="flex w-full items-center justify-center gap-2 rounded-md border border-amber-500 px-3 py-2 text-sm font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-40"><Plus size={16} /> 새 작업</button>
         <div className="mt-4 px-1 text-xs font-semibold text-slate-500">작업</div>
-        <div className="mt-2 min-h-0 flex-1 overflow-y-auto" aria-label="작업 목록">
+        <div data-ui="side-coding-tasks-list" className="mt-2 min-h-0 flex-1 overflow-y-auto" aria-label="작업 목록">
           {Object.values(workspace?.tasks ?? {}).map((item) => (
             <div key={item.id} className={`group flex items-center gap-1 rounded-md border ${task?.id === item.id ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-transparent text-slate-700 hover:bg-slate-50'}`}>
               {editing?.id === item.id && editing.workspaceId === workspace?.id ? (
@@ -105,7 +105,7 @@ export function CodingSidebar({
       </div>
 
       <div className="shrink-0 border-t border-line">
-        <section className="border-b border-line">
+        <section data-ui="side-coding-file-tree" className="border-b border-line">
           <div className="flex items-center px-3 py-1">
             <button type="button" disabled={busy || !workspace} onClick={toggleTree} aria-expanded={treeOpen} className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-xs font-semibold text-slate-600 disabled:opacity-40">{treeOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />} 프로젝트 파일</button>
             <button type="button" title="파일 목록 새로고침" aria-label="파일 목록 새로고침" disabled={busy || !workspace} onClick={onRefreshTree} className={iconButton}><RefreshCw size={14} /></button>
@@ -120,7 +120,7 @@ export function CodingSidebar({
             {!tree && <div className="px-3 py-2 text-slate-400">파일 목록이 없습니다.</div>}
           </div>}
         </section>
-        <section>
+        <section data-ui="side-coding-pinned-files">
           <button type="button" disabled={busy || !task} onClick={() => setPinsOpen(!pinsOpen)} aria-expanded={pinsOpen} className="flex w-full items-center gap-2 px-3 py-3 text-left text-xs font-semibold text-slate-600 disabled:opacity-40">{pinsOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />} 고정 파일 <span className="font-normal text-slate-400">{task?.pinned_files.length ?? 0}</span></button>
           {pinsOpen && task && <div className="max-h-48 overflow-auto px-3 pb-3">
             {task.pinned_files.map((path) => <div key={path} className="flex items-center gap-1 text-xs text-slate-600"><Pin size={13} className="shrink-0 text-amber-600" /><button type="button" title={path} disabled={busy} onClick={() => onOpenFile(path)} className="min-w-0 flex-1 truncate py-1.5 text-left hover:text-amber-700 disabled:opacity-40">{path}</button><button type="button" title="고정 해제" aria-label={`${path} 고정 해제`} disabled={busy} onClick={() => onUnpinFile(path)} className={iconButton}><X size={14} /></button></div>)}
