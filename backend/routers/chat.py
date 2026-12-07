@@ -9,8 +9,9 @@ from pydantic import BaseModel, Field
 import room_manager
 from backend.runtime import cancellation_registry, room_state_lock
 from backend.sse import format_sse_event
-from config.settings import DEFAULT_PROFILE
+from config.settings import DEFAULT_PROFILE, MODEL_PROFILES
 from engine import delete_room_checkpoint, run_agent_engine
+from prompt_loader import get_available_custom_prompts, get_available_personas
 
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -18,6 +19,7 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 class RoomCreate(BaseModel):
     name: str
+    model: str = DEFAULT_PROFILE
     persona: str | None = None
     custom_prompt: str | None = None
     selected_tools: list[str] = Field(default_factory=list)
@@ -25,6 +27,7 @@ class RoomCreate(BaseModel):
 
 class RoomUpdate(BaseModel):
     name: str | None = None
+    model: str | None = None
     persona: str | None = None
     custom_prompt: str | None = None
     selected_tools: list[str] | None = None
@@ -32,7 +35,7 @@ class RoomUpdate(BaseModel):
 
 class ChatInput(BaseModel):
     message: str
-    profile_key: str = DEFAULT_PROFILE
+    profile_key: str | None = None
 
 
 def _room(state: dict, room_id: str) -> dict:
@@ -56,6 +59,16 @@ def _save(state: dict) -> None:
     room_manager.save_room_state(state["rooms"], state["active_room_id"])
 
 
+@router.get("/options")
+def room_options():
+    return {
+        "default_model": DEFAULT_PROFILE,
+        "model_profiles": [{"key": key, "name": profile["name"]} for key, profile in MODEL_PROFILES.items()],
+        "personas": get_available_personas(),
+        "custom_prompts": get_available_custom_prompts(),
+    }
+
+
 @router.get("/rooms")
 def list_rooms():
     with room_state_lock:
@@ -73,6 +86,8 @@ def create_room(data: RoomCreate):
     name = data.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Room name is required")
+    if not data.model.strip():
+        raise HTTPException(status_code=422, detail="Model is required")
     _validate_tools(data.selected_tools)
     with room_state_lock:
         state = room_manager.load_room_state()
@@ -80,6 +95,7 @@ def create_room(data: RoomCreate):
         room = {
             "name": name,
             "thread_id": room_id,
+            "model": data.model.strip(),
             "persona": data.persona,
             "custom_prompt": data.custom_prompt,
             "selected_tools": data.selected_tools,
@@ -104,6 +120,10 @@ def update_room(room_id: str, data: RoomUpdate):
         if updates["selected_tools"] is None:
             raise HTTPException(status_code=422, detail="Tool groups cannot be null")
         _validate_tools(updates["selected_tools"])
+    if "model" in updates:
+        if updates["model"] is None or not updates["model"].strip():
+            raise HTTPException(status_code=422, detail="Model is required")
+        updates["model"] = updates["model"].strip()
     with room_state_lock:
         state = room_manager.load_room_state()
         room = _room(state, room_id)
@@ -263,7 +283,7 @@ def stream_room(room_id: str, data: ChatInput):
             room["messages"].append({"role": "assistant", "blocks": []})
             message_index = len(room["messages"]) - 1
             _save(state)
-            stream = ChatStream(room_id, room, message_index, data.message, data.profile_key, cancel_event)
+            stream = ChatStream(room_id, room, message_index, data.message, data.profile_key or room["model"], cancel_event)
             return ChatStreamingResponse(stream)
         except BaseException:
             cancellation_registry.release(key, cancel_event)

@@ -2,6 +2,7 @@ import { request } from './client'
 import type {
   ChatCancelResult,
   ChatRoom,
+  ChatRoomOptions,
   ChatRoomState,
   CreateRoomRequest,
   CreateRoomResult,
@@ -12,6 +13,7 @@ import type {
 const roomPath = (roomId: string): string => `/api/chat/rooms/${encodeURIComponent(roomId)}`
 
 export const chatApi = {
+  getOptions: (): Promise<ChatRoomOptions> => request('/api/chat/options'),
   getRooms: (): Promise<ChatRoomState> => request('/api/chat/rooms'),
   getRoom: (roomId: string): Promise<ChatRoom> => request(roomPath(roomId)),
   createRoom: (body: CreateRoomRequest): Promise<CreateRoomResult> => request('/api/chat/rooms', 'POST', body),

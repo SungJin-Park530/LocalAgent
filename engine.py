@@ -294,7 +294,7 @@ def run_agent_engine(
 ) -> Generator[dict, None, None]:
     """Streamlit UI의 run_agent_engine 호출을 랭그래프로 변환 실행하는 제너레이터"""
     # 1. 모델 인스턴스 준비
-    profile = MODEL_PROFILES.get(profile_key, MODEL_PROFILES[DEFAULT_PROFILE])
+    profile = MODEL_PROFILES.get(profile_key, {"name": profile_key, "options": MODEL_PROFILES[DEFAULT_PROFILE].get("options", {})})
     model_name = profile.get("name")
     opts = profile.get("options", {})
 

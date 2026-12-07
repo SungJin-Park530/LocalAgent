@@ -49,6 +49,7 @@ export type ChatMessage = ChatRoleMessage | LegacyChatToolResult
 export interface ChatRoom {
   name: string
   thread_id: string
+  model: string
   persona: string | null
   custom_prompt: string | null
   selected_tools: ToolGroup[]
@@ -64,6 +65,7 @@ export interface ChatRoomState {
 
 export interface CreateRoomRequest {
   name: string
+  model?: string
   persona?: string | null
   custom_prompt?: string | null
   selected_tools?: ToolGroup[]
@@ -71,6 +73,7 @@ export interface CreateRoomRequest {
 
 export interface UpdateRoomRequest {
   name?: string
+  model?: string
   persona?: string | null
   custom_prompt?: string | null
   selected_tools?: ToolGroup[]
@@ -192,4 +195,11 @@ export interface UndoResult {
 
 export interface CodingCancelResult {
   cancel_requested: true
+}
+
+export interface ChatRoomOptions {
+  default_model: string
+  model_profiles: { key: string; name: string }[]
+  personas: { key: string; display: string }[]
+  custom_prompts: string[]
 }

@@ -190,6 +190,33 @@ def test_chat_crud_and_stream(client, monkeypatch):
     assert client.delete(f"/api/chat/rooms/{room_id}").status_code == 200
 
 
+def test_chat_settings_options_and_model_persistence(client, monkeypatch):
+    monkeypatch.setattr(chat, "get_available_personas", lambda: [{"key": "sample", "display": "Sample"}])
+    monkeypatch.setattr(chat, "get_available_custom_prompts", lambda: ["example.md"])
+    options = client.get("/api/chat/options").json()
+    assert options["personas"] == [{"key": "sample", "display": "Sample"}]
+    assert options["custom_prompts"] == ["example.md"]
+    assert any(profile["key"] == options["default_model"] for profile in options["model_profiles"])
+    response = client.post("/api/chat/rooms", json={"name": "Test", "model": "custom:latest", "persona": "sample", "custom_prompt": "example.md", "selected_tools": ["web"]})
+    assert response.status_code == 201
+    room_id = response.json()["room_id"]
+    room = client.get(f"/api/chat/rooms/{room_id}").json()
+    assert (room["model"], room["persona"], room["custom_prompt"], room["selected_tools"]) == ("custom:latest", "sample", "example.md", ["web"])
+    assert client.patch(f"/api/chat/rooms/{room_id}", json={"model": " "}).status_code == 422
+    assert client.patch(f"/api/chat/rooms/{room_id}", json={"model": "updated:latest", "persona": None, "custom_prompt": None}).status_code == 200
+    assert client.get(f"/api/chat/rooms/{room_id}").json()["model"] == "updated:latest"
+    calls = []
+
+    def fake_agent(**kwargs):
+        calls.append(kwargs)
+        return iter([{"type": "text", "content": "ok"}])
+
+    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
+    assert client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "Hi"}).status_code == 200
+    assert client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "Hi", "profile_key": "explicit"}).status_code == 200
+    assert [call["profile_key"] for call in calls] == ["updated:latest", "explicit"]
+
+
 def test_chat_cancel_persists_partial_reply(client, monkeypatch):
     room_id = client.post("/api/chat/rooms", json={"name": "Test"}).json()["room_id"]
     entered, resume = Event(), Event()

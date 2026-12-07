@@ -3,9 +3,9 @@ import { ChevronDown } from 'lucide-react'
 
 export interface StickyHeaderProps {
   breadcrumb: ReactNode
-  model: string
-  models: { value: string; label: string }[]
-  onModelChange: (model: string) => void
+  model?: string
+  models?: { value: string; label: string }[]
+  onModelChange?: (model: string) => void
   actions?: ReactNode
 }
 
@@ -13,7 +13,7 @@ export function StickyHeader({ breadcrumb, model, models, onModelChange, actions
   return (
     <header data-ui="sticky-header" className="sticky top-0 z-20 flex h-[52px] min-w-0 items-center gap-2 border-b border-line bg-white/90 px-3 backdrop-blur sm:gap-4 sm:px-5">
       <div className="min-w-0 flex-1 truncate text-sm font-medium text-slate-700">{breadcrumb}</div>
-      <div className="relative min-w-0 shrink">
+      {models && onModelChange && <div className="relative min-w-0 shrink">
         <select
           aria-label="Model"
           title="Model"
@@ -24,7 +24,7 @@ export function StickyHeader({ breadcrumb, model, models, onModelChange, actions
           {models.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
         <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-500" />
-      </div>
+      </div>}
       {actions && <div className="flex shrink-0 items-center gap-1 sm:gap-2">{actions}</div>}
     </header>
   )

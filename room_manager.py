@@ -7,7 +7,7 @@ from tools.browser import BROWSER_SCHEMAS
 from tools.files import FILES_SCHEMAS
 from tools.web_shopping import WEB_SCHEMAS
 from tools import TOOL_REGISTRY
-from config.settings import BASE_DIR
+from config.settings import BASE_DIR, DEFAULT_PROFILE
 
 ROOM_STATE_PATH = os.path.join(BASE_DIR, "data", "rooms.json")
 
@@ -86,6 +86,7 @@ def _normalize_room(room_id: str, room: dict) -> dict:
     return {
         "name": str(room.get("name") or room_id),
         "thread_id": str(room.get("thread_id") or room_id),
+        "model": room.get("model") if isinstance(room.get("model"), str) and room.get("model").strip() else DEFAULT_PROFILE,
         "persona": room.get("persona"),
         "custom_prompt": room.get("custom_prompt") if isinstance(room.get("custom_prompt"), str) else None,
         "selected_tools": selected_tools,

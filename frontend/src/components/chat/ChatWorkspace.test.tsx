@@ -43,6 +43,7 @@ it('manages rooms and streams an Enter submission without duplicating saved mess
   const responseStream = new ReadableStream<Uint8Array>({ start(value) { controller = value } })
   const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
     const method = options?.method ?? 'GET'
+    if (url === '/api/chat/options') return Response.json({ default_model: 'gemma4:12b', model_profiles: [{ key: 'gemma4:12b', name: 'gemma4:12b' }], personas: [], custom_prompts: [] })
     if (url === '/api/chat/rooms' && method === 'GET') return Response.json({ rooms: { room_1: room }, active_room_id: 'room_1' })
     if (url === '/api/chat/rooms' && method === 'POST') return Response.json({ room_id: 'room_2', room: { ...room, name: '새 채팅', thread_id: 'room_2' } })
     if (url === '/api/chat/rooms/room_1' && method === 'PATCH') {
@@ -55,12 +56,17 @@ it('manages rooms and streams an Enter submission without duplicating saved mess
   })
   vi.stubGlobal('fetch', fetchMock)
   render(<ChatWorkspace health={health} />)
-  await screen.findByRole('button', { name: /첫 대화 이름 변경/ })
-  fireEvent.click(screen.getByRole('button', { name: '첫 대화 이름 변경' }))
+  fireEvent.click(await screen.findByRole('button', { name: '첫 대화 메뉴' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '이름 변경' }))
   fireEvent.change(screen.getByLabelText('채팅 이름'), { target: { value: '변경된 대화' } })
   fireEvent.click(screen.getByRole('button', { name: '이름 저장' }))
-  await screen.findByRole('button', { name: /변경된 대화 이름 변경/ })
-  fireEvent.click(screen.getByLabelText('Web 도구 사용'))
+  fireEvent.click(await screen.findByRole('button', { name: '변경된 대화 메뉴' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '방 설정' }))
+  await screen.findByRole('button', { name: '저장하기' })
+  fireEvent.click(screen.getByRole('checkbox', { name: /Web/ }))
+  expect(room.selected_tools).toEqual([])
+  await waitFor(() => expect(screen.getByRole('button', { name: '저장하기' })).not.toHaveProperty('disabled', true))
+  fireEvent.click(screen.getByRole('button', { name: '저장하기' }))
   await waitFor(() => expect(room.selected_tools).toEqual(['web']))
   const input = screen.getByLabelText('메시지 입력')
   fireEvent.change(input, { target: { value: '안녕하세요' } })
@@ -75,7 +81,9 @@ it('manages rooms and streams an Enter submission without duplicating saved mess
   await waitFor(() => expect(screen.getAllByText('반갑습니다')).toHaveLength(1))
   await waitFor(() => expect(screen.getByRole('button', { name: '새 채팅' })).not.toHaveProperty('disabled', true))
   fireEvent.click(screen.getByRole('button', { name: '새 채팅' }))
-  await screen.findByRole('button', { name: /새 채팅 이름 변경/ })
+  await waitFor(() => expect(screen.getByRole('button', { name: '생성하기' })).not.toHaveProperty('disabled', true))
+  fireEvent.click(screen.getByRole('button', { name: '생성하기' }))
+  await screen.findByRole('button', { name: '새 채팅 메뉴' })
 })
 
 it('sends a cancellation request and restores persisted partial chat', async () => {
@@ -118,7 +126,8 @@ it('shows the backend error when a default room cannot be deleted', async () => 
     throw new Error(`Unexpected request: ${url}`)
   }))
   render(<ChatWorkspace health={health} />)
-  fireEvent.click(await screen.findByRole('button', { name: '기본 방 삭제' }))
+  fireEvent.click(await screen.findByRole('button', { name: '기본 방 메뉴' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '삭제' }))
   expect((await screen.findByRole('alert')).textContent).toContain('Default rooms cannot be deleted')
 })
 
