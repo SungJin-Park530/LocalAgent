@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.routers import chat, coding, system
+from backend.routers import chat, coding, image, image_generation, image_lora, system
 
 
 app = FastAPI(title="Local Agent API")
@@ -15,3 +15,6 @@ app.add_middleware(
 app.include_router(system.router)
 app.include_router(coding.router)
 app.include_router(chat.router)
+app.include_router(image.router)
+app.include_router(image_generation.router)
+app.include_router(image_lora.router)

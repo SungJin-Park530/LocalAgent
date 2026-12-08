@@ -22,6 +22,8 @@ transformers<5
 # HTTP search and HTML parsing for web tools
 httpx
 beautifulsoup4
+Pillow
+websockets>=15
 
 # Dev / Test
 pytest
