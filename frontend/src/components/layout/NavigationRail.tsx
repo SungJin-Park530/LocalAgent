@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { SVGProps } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, Code2, Image, MessageSquare, X } from 'lucide-react'
+import { Bot, Box, Code2, Image, MessageSquare, PenTool, Presentation, X } from 'lucide-react'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
 
-type Mode = 'chat' | 'code'
+export type Mode = 'chat' | 'code' | 'image'
 
 export interface NavigationRailProps {
   mode: Mode
@@ -64,10 +64,13 @@ export function NavigationRail({ mode, onModeChange, health }: NavigationRailPro
   }
 
   const items = [
-    { label: 'Chat', icon: MessageSquare, mode: 'chat' as const },
-    { label: 'Code', icon: Code2, mode: 'code' as const },
-    { label: 'Bots', icon: Bot, mode: null },
-    { label: 'Image', icon: Image, mode: null },
+    { id: 'chat', label: '채팅', icon: MessageSquare, mode: 'chat' as const },
+    { id: 'coding', label: '코딩', icon: Code2, mode: 'code' as const },
+    { id: 'image', label: '이미지', icon: Image, mode: 'image' as const },
+    { id: 'ppt', label: 'PPT', icon: Presentation, mode: null },
+    { id: 'svg', label: 'SVG에디터', icon: PenTool, mode: null },
+    { id: 'rubiks', label: '루빅스 큐빅 풀이 모델', icon: Box, mode: null },
+    { id: 'bot', label: '봇', icon: Bot, mode: null },
   ]
 
   return (
@@ -83,20 +86,21 @@ export function NavigationRail({ mode, onModeChange, health }: NavigationRailPro
           <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${online ? 'bg-sky-100 text-arc' : 'bg-slate-200 text-slate-500'}`}>{online ? 'ON' : 'OFF'}</span>
         </button>
       </div>
-      <nav aria-label="Main navigation" className="mt-12 flex w-full flex-col items-center gap-2">
-        {items.map(({ label, icon: Icon, mode: itemMode }) => {
+      <nav aria-label="Main navigation" className="mt-12 flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto">
+        {items.map(({ id, label, icon: Icon, mode: itemMode }) => {
           const active = itemMode === mode
           return (
             <button
-              key={label}
+              key={id}
+              data-ui={`nav-item-${id}`}
               type="button"
-              title={itemMode ? label : `${label} (coming soon)`}
-              aria-label={itemMode ? label : `${label}, coming soon`}
+              title={itemMode ? label : '준비 중인 기능입니다'}
+              aria-label={itemMode ? label : `${label}, 준비 중인 기능입니다`}
               aria-current={active ? 'page' : undefined}
-              disabled={!itemMode}
+              aria-disabled={!itemMode}
               onClick={() => itemMode && onModeChange(itemMode)}
-              className={`flex h-14 w-14 flex-col items-center justify-center gap-1 rounded-md text-[10px] font-semibold transition-colors ${
-                active ? 'border-l-2 border-stark bg-stark-soft text-amber-700' : 'text-slate-500 hover:bg-white hover:text-slate-800 disabled:text-slate-400 disabled:opacity-50'
+              className={`flex h-16 w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-md px-0.5 text-center text-[10px] font-semibold leading-tight transition-colors ${
+                active ? 'border-l-2 border-stark bg-stark-soft text-amber-700' : itemMode ? 'text-slate-500 hover:bg-white hover:text-slate-800' : 'cursor-not-allowed text-slate-400 opacity-50'
               }`}
             >
               <Icon size={20} aria-hidden="true" />
