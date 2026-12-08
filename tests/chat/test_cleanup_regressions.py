@@ -199,7 +199,7 @@ class CleanupRegressionTests(unittest.TestCase):
 
     def test_custom_prompt_room_setting_survives_state_round_trip(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = str(Path(temp_dir) / "rooms.json")
+            state_path = str(Path(temp_dir) / "app_state.db")
             rooms = {
                 "room_custom": {
                     "name": "커스텀 테스트",
@@ -218,6 +218,25 @@ class CleanupRegressionTests(unittest.TestCase):
             restored["rooms"]["room_custom"]["custom_prompt"],
             "짧게.md",
         )
+
+    def test_room_message_approval_and_legacy_fields_survive_round_trip(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = str(Path(temp_dir) / "app_state.db")
+            message = {
+                "role": "assistant", "blocks": [{"type": "text", "content": "result"}],
+                "tool_approval": {"status": "pending", "required_tools": ["web"]},
+                "timestamp": "2026-01-01", "legacy": {"custom": [1, 2]},
+            }
+            rooms = {"room_custom": {
+                "thread_id": "separate-thread", "context": {"custom": True},
+                "messages": [message], "legacy_room": "preserved",
+            }}
+            save_room_state(rooms, "room_custom", path=state_path)
+            room = load_room_state(path=state_path)["rooms"]["room_custom"]
+            self.assertEqual(room["thread_id"], "separate-thread")
+            self.assertEqual(room["context"], {"custom": True})
+            self.assertEqual(room["messages"], [message])
+            self.assertEqual(room["legacy_room"], "preserved")
 
     def test_search_schema_categories_match_file_categories(self):
         search_schema = next(

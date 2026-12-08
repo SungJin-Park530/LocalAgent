@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { Check, CheckCircle2, ChevronDown, CircleStop, FileCode2, LoaderCircle, Menu, PanelRight, Send, Settings2, XCircle } from 'lucide-react'
 import type { CodingFinal } from '../../hooks/useCodingAgentStream'
@@ -9,6 +9,7 @@ import { ScrollToBottomButton } from '../common/ScrollToBottomButton'
 
 export interface CodingChatPaneProps {
   task: CodingTask | undefined
+  workspaceId?: string
   isRunning: boolean
   stepsLog: CodingStep[]
   livePrompt: string | null
@@ -83,7 +84,7 @@ function MessageBubble({ role, content, steps }: { role: 'user' | 'assistant'; c
   </div>
 }
 
-export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenModelModal, onOpenSidebar, onOpenViewer, viewerOpen, sidebarOpen = false }: CodingChatPaneProps) {
+export function CodingChatPane({ task, workspaceId, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenModelModal, onOpenSidebar, onOpenViewer, viewerOpen, sidebarOpen = false }: CodingChatPaneProps) {
   const [draft, setDraft] = useState('')
   const [modeOpen, setModeOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement>(null)
@@ -92,6 +93,22 @@ export function CodingChatPane({ task, isRunning, stepsLog, livePrompt, finalRes
   const blocked = busy || isRunning
 
   useEffect(() => { setDraft('') }, [task?.id])
+  useLayoutEffect(() => {
+    const container = messagesContainer.current
+    if (!container || !task) return
+    if (container.clientHeight > 0) {
+      container.scrollTop = container.scrollHeight
+      return
+    }
+    const observer = new ResizeObserver(() => {
+      if (container.clientHeight > 0) {
+        container.scrollTop = container.scrollHeight
+        observer.disconnect()
+      }
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [workspaceId, task?.id])
   useEffect(() => { setModeOpen(false) }, [task?.id])
   useEffect(() => {
     if (!modeOpen) return

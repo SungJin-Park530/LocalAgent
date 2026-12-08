@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from backend.state_store import StateStore
 from config.settings import DATA_DIR, DEFAULT_PROFILE
 
 
 def _state_path():
-    return Path(DATA_DIR) / "coding_sessions.json"
+    return Path(DATA_DIR) / "app_state.db"
 
 
 def _now():
@@ -84,11 +85,7 @@ def _ensure_global_gitignore() -> None:
 
 
 def load_coding_state() -> dict:
-    try:
-        with _state_path().open(encoding="utf-8") as state_file:
-            state = json.load(state_file)
-    except FileNotFoundError:
-        return {"version": 1, "active_workspace_id": None, "workspaces": {}}
+    state = StateStore(_state_path()).load_coding()
     if not isinstance(state, dict) or state.get("version") != 1 or not isinstance(state.get("workspaces"), dict):
         raise ValueError("Invalid coding session state")
     for workspace in state["workspaces"].values():
@@ -101,19 +98,7 @@ def load_coding_state() -> dict:
 
 
 def save_coding_state(state: dict) -> None:
-    path = _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = None
-    try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix="coding_", suffix=".tmp", delete=False) as state_file:
-            temporary_path = state_file.name
-            json.dump(state, state_file, ensure_ascii=False, indent=2)
-            state_file.flush()
-            os.fsync(state_file.fileno())
-        os.replace(temporary_path, path)
-    finally:
-        if temporary_path and os.path.exists(temporary_path):
-            os.remove(temporary_path)
+    StateStore(_state_path()).save_coding(state)
 
 
 def add_or_select_workspace(root_path: str) -> dict:

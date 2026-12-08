@@ -16,7 +16,7 @@ from backend.runtime import cancellation_registry
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(coding_manager, "DATA_DIR", str(tmp_path / "data"))
-    room_path = str(tmp_path / "data" / "rooms.json")
+    room_path = str(tmp_path / "data" / "app_state.db")
     load_rooms = room_manager.load_room_state
     save_rooms = room_manager.save_room_state
     monkeypatch.setattr(room_manager, "load_room_state", lambda: load_rooms(room_path))

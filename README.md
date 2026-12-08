@@ -85,7 +85,7 @@ npm run dev
 | **Frontend UI** | React, TypeScript, Vite, Tailwind CSS, `react-markdown` |
 | **Agent Orchestration** | LangGraph, LangChain Core, `langchain-ollama`, Ollama |
 | **Semantic Routing** | Sentence Transformers, `jinaai/jina-embeddings-v3` (CPU) |
-| **Data & Persistence** | SQLite (LangGraph Checkpointer), JSON Session Store, HTTPX, Beautiful Soup |
+| **Data & Persistence** | SQLite (LangGraph Checkpointer, Session Store), HTTPX, Beautiful Soup |
 
 *(참고: 초기 프로토타입 UI 프레임워크였던 `streamlit`은 본 코어에서 제거되었으며, 관련 레거시 코드는 `legacy/`에 보관되어 있습니다.)*
 
@@ -151,7 +151,7 @@ LocalAgent/
 
 <a id="coding-workspace"></a>
 ### 2. 코딩 워크스페이스
-- **프로젝트 & 태스크 영속성**: 로컬 폴더를 연결해 프로젝트별 작업 태스크를 생성·이름 변경·관리할 수 있으며, 대화 기록·미승인 계획·고정 파일·모델 설정은 `data/coding_sessions.json`에 저장됩니다. (연결 해제는 실제 폴더를 삭제하지 않습니다.)
+- **프로젝트 & 태스크 영속성**: 로컬 폴더를 연결해 프로젝트별 작업 태스크를 생성·이름 변경·관리할 수 있으며, 대화 기록·미승인 계획·고정 파일·모델 설정은 `data/app_state.db`에 저장됩니다. (연결 해제는 실제 폴더를 삭제하지 않습니다.)
 - **안전한 탐색 및 수정**:
   - **탐색**: 프로젝트 트리, Python 및 TS/JS 선언 요약(Repo Map), 줄 범위 읽기, 텍스트 검색을 제공하며 표준 의존성·빌드 산출물·바이너리 파일은 자동 제외합니다.
   - **수정 및 가드**: 지정된 워크스페이스 외부 경로 접근을 차단하고, 고유 블록 치환 또는 파일 생성·덮어쓰기를 수행합니다. `.py` 파일은 저장 전후 AST 구문 검증을 거치며, `Act` 단계에서 실제 파일 쓰기 없이 종료되는 환각을 방지합니다.
@@ -209,8 +209,9 @@ npm run dev
 ## 로컬 데이터와 네트워크
 
 - **영속 데이터 경로**:
-  - 채팅방 설정 및 체크포인트: `data/rooms.json`, `data/chat_checkpoints.db`
-  - 코딩 워크스페이스 및 태스크 세션: `data/coding_sessions.json`
+  - 채팅방과 코딩 워크스페이스 및 태스크 세션: `data/app_state.db`
+  - 채팅 체크포인트: `data/chat_checkpoints.db`
+  - 기존 `data/rooms.json` 및 `data/coding_sessions.json`은 최초 실행 시 트랜잭션으로 가져오며 원본을 보존합니다. JSON 오류가 있으면 가져오기를 중단하고 오류를 표시합니다. SQLite WAL 사용 중 백업은 SQLite 백업 기능을 사용하거나 프로그램 종료 후 DB와 WAL 파일을 함께 보관하세요.
   - 검색 캐시 및 내보내기 결과: `cache/search_cache.json`, `search_result/`
 - **외부 통신**: 웹·쇼핑 검색은 다나와와 DuckDuckGo를, 날씨 조회는 `wttr.in`을 사용합니다.
 - **공개 저장소 주의사항**: `data/`, `cache/`, `search_result/`, 실제 `.md` 프롬프트 및 `config/settings.py`는 로컬 전용 데이터이므로 공개 저장소에는 예시 템플릿(`.example`)만 포함합니다.

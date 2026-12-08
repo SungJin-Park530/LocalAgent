@@ -1,0 +1,268 @@
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from config.settings import DATA_DIR
+
+
+class StateStore:
+    ROOM_FIELDS = {"name": "name", "model": "model", "persona": "persona", "custom_prompt": "custom_prompt", "selected_tools": "selected_tools_json", "created_at": "created_at", "updated_at": "updated_at"}
+    WORKSPACE_FIELDS = {"name": "project_name", "root_path": "root_path", "connected": "connected", "active_task_id": "active_task_id", "coding_model_config": "coding_model_config_json", "created_at": "created_at", "updated_at": "updated_at"}
+    TASK_FIELDS = {"title": "title", "created_at": "created_at", "updated_at": "updated_at"}
+    CHAT_MESSAGE_FIELDS = {"role": "role", "content": "content", "created_at": "created_at"}
+    CODING_MESSAGE_FIELDS = {**CHAT_MESSAGE_FIELDS, "steps_log": "steps_json"}
+
+    def __init__(self, db_path=None):
+        self.db_path = Path(db_path) if db_path is not None else Path(DATA_DIR) / "app_state.db"
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            if not connection.execute("PRAGMA table_info(chat_rooms)").fetchone():
+                self._create_schema(connection)
+                connection.commit()
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._upgrade_schema(connection)
+                self._create_schema(connection)
+                self._migrate(connection)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    @contextmanager
+    def _connect(self):
+        connection = sqlite3.connect(str(self.db_path), timeout=30)
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA foreign_keys=ON")
+            yield connection
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _create_schema(connection):
+        statements = [
+            "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS chat_rooms (room_id TEXT PRIMARY KEY, name TEXT, model TEXT, persona TEXT, custom_prompt TEXT, selected_tools_json TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL REFERENCES chat_rooms(room_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, metadata_json TEXT NOT NULL, created_at TEXT, UNIQUE (room_id, msg_index))",
+            "CREATE TABLE IF NOT EXISTS coding_workspaces (workspace_id TEXT PRIMARY KEY, project_name TEXT, root_path TEXT, connected INTEGER, active_task_id TEXT, coding_model_config_json TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS coding_tasks (task_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES coding_workspaces(workspace_id) ON DELETE CASCADE, title TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS coding_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES coding_tasks(task_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, steps_json TEXT, created_at TEXT, metadata_json TEXT NOT NULL, UNIQUE (task_id, msg_index))",
+        ]
+        for statement in statements:
+            connection.execute(statement)
+
+    @staticmethod
+    def _encode(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+    @classmethod
+    def _pack(cls, obj, fields, nested=()):
+        if not isinstance(obj, dict):
+            raise TypeError("State entries must be dictionaries")
+        extra = {key: value for key, value in obj.items() if key not in fields and key not in nested}
+        encoded = []
+        values = {}
+        for key, column in fields.items():
+            if key not in obj:
+                values[column] = None
+            elif key == "connected" and isinstance(obj[key], bool):
+                values[column] = int(obj[key])
+                encoded.append(key)
+            elif key == "connected":
+                values[column] = None
+                extra[key] = obj[key]
+            elif column.endswith("_json") or not isinstance(obj[key], str):
+                values[column] = cls._encode(obj[key])
+                encoded.append(key)
+            else:
+                values[column] = obj[key]
+        envelope = {"extra": extra, "encoded": encoded, "nested": [key for key in nested if key in obj]}
+        return values, cls._encode(envelope)
+
+    @staticmethod
+    def _unpack(row, fields, envelope_column):
+        envelope = json.loads(row[envelope_column])
+        result = envelope["extra"]
+        for key, column in fields.items():
+            if key in envelope.get("absent", []):
+                continue
+            value = row[column]
+            if value is not None:
+                if key == "connected" and isinstance(value, int) and key in envelope["encoded"]:
+                    result[key] = bool(value)
+                else:
+                    result[key] = json.loads(value) if key in envelope["encoded"] else value
+        return result, envelope["nested"]
+
+    @staticmethod
+    def _upsert(connection, table, keys, values):
+        columns = list(keys) + list(values)
+        where = " AND ".join(f"{column}=?" for column in keys)
+        existing = connection.execute(
+            f"SELECT {', '.join(values)} FROM {table} WHERE {where}", tuple(keys.values())
+        ).fetchone()
+        if existing == tuple(values.values()):
+            return
+        conflict = ", ".join(keys)
+        updates = ", ".join(f"{column}=excluded.{column}" for column in values)
+        changed = " OR ".join(f"{table}.{column} IS NOT excluded.{column}" for column in values)
+        connection.execute(
+            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) "
+            f"ON CONFLICT ({conflict}) DO UPDATE SET {updates} WHERE {changed}",
+            tuple(keys.values()) + tuple(values.values()),
+        )
+
+    @staticmethod
+    def _delete_missing(connection, table, scope, key, retained):
+        where = " AND ".join(f"{column}=?" for column in scope) or "1"
+        existing = connection.execute(f"SELECT {key} FROM {table} WHERE {where}", tuple(scope.values())).fetchall()
+        for (value,) in existing:
+            if value not in retained:
+                connection.execute(f"DELETE FROM {table} WHERE {where} AND {key}=?", (*scope.values(), value))
+
+    def _set_meta(self, connection, key, value):
+        self._upsert(connection, "metadata", {"key": key}, {"value": self._encode(value)})
+
+    def _save_messages(self, connection, table, scope, messages):
+        fields = self.CHAT_MESSAGE_FIELDS if table == "chat_messages" else self.CODING_MESSAGE_FIELDS
+        for index, message in enumerate(messages):
+            values, metadata = self._pack(message, fields)
+            self._upsert(connection, table, {**scope, "msg_index": index}, {**values, "metadata_json": metadata})
+        self._delete_missing(connection, table, scope, "msg_index", set(range(len(messages))))
+
+    def _save_chat(self, connection, state):
+        rooms = state.get("rooms", {})
+        self._set_meta(connection, "chat_state", {key: value for key, value in state.items() if key != "rooms"})
+        self._set_meta(connection, "chat_rooms_present", "rooms" in state)
+        for position, (room_id, room) in enumerate(rooms.items()):
+            values, extra = self._pack(room, self.ROOM_FIELDS, ("messages",))
+            self._upsert(connection, "chat_rooms", {"room_id": room_id}, {**values, "position": position, "extra_json": extra})
+            self._save_messages(connection, "chat_messages", {"room_id": room_id}, room.get("messages", []))
+        self._delete_missing(connection, "chat_rooms", {}, "room_id", set(rooms))
+
+    def _save_coding(self, connection, state):
+        workspaces = state.get("workspaces", {})
+        task_ids = set()
+        for workspace in workspaces.values():
+            for task_id in workspace.get("tasks", {}):
+                if task_id in task_ids:
+                    raise ValueError(f"Duplicate task_id: {task_id}")
+                task_ids.add(task_id)
+        self._set_meta(connection, "coding_state", {key: value for key, value in state.items() if key != "workspaces"})
+        self._set_meta(connection, "coding_workspaces_present", "workspaces" in state)
+        for position, (workspace_id, workspace) in enumerate(workspaces.items()):
+            values, extra = self._pack(workspace, self.WORKSPACE_FIELDS, ("tasks",))
+            if "name" not in workspace and isinstance(workspace.get("project_name"), str):
+                values["project_name"] = workspace["project_name"]
+                envelope = json.loads(extra)
+                envelope["absent"] = ["name"]
+                extra = self._encode(envelope)
+            self._upsert(connection, "coding_workspaces", {"workspace_id": workspace_id}, {**values, "position": position, "extra_json": extra})
+            for task_position, (task_id, task) in enumerate(workspace.get("tasks", {}).items()):
+                values, extra = self._pack(task, self.TASK_FIELDS, ("messages",))
+                self._upsert(connection, "coding_tasks", {"task_id": task_id}, {"workspace_id": workspace_id, **values, "position": task_position, "extra_json": extra})
+                self._save_messages(connection, "coding_messages", {"task_id": task_id}, task.get("messages", []))
+        for workspace_id, workspace in workspaces.items():
+            self._delete_missing(connection, "coding_tasks", {"workspace_id": workspace_id}, "task_id", set(workspace.get("tasks", {})))
+        self._delete_missing(connection, "coding_workspaces", {}, "workspace_id", set(workspaces))
+
+    def _upgrade_schema(self, connection):
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(chat_rooms)")}
+        if "payload" not in columns:
+            return
+        chat = self._metadata(connection, "chat_state", {})
+        chat["rooms"] = {}
+        for room_id, payload in connection.execute("SELECT id, payload FROM chat_rooms ORDER BY position"):
+            room = json.loads(payload)
+            room["messages"] = [json.loads(row[0]) for row in connection.execute("SELECT payload FROM chat_messages WHERE room_id=? ORDER BY position", (room_id,))]
+            chat["rooms"][room_id] = room
+        coding = self._metadata(connection, "coding_state", {"version": 1, "active_workspace_id": None})
+        coding["workspaces"] = {}
+        for workspace_id, payload in connection.execute("SELECT id, payload FROM coding_workspaces ORDER BY position"):
+            workspace = json.loads(payload)
+            workspace["tasks"] = {}
+            for task_id, task_payload in connection.execute("SELECT id, payload FROM coding_tasks WHERE workspace_id=? ORDER BY position", (workspace_id,)):
+                task = json.loads(task_payload)
+                task["messages"] = [json.loads(row[0]) for row in connection.execute("SELECT payload FROM coding_messages WHERE workspace_id=? AND task_id=? ORDER BY position", (workspace_id, task_id))]
+                workspace["tasks"][task_id] = task
+            coding["workspaces"][workspace_id] = workspace
+        for table in ("chat_messages", "coding_messages", "coding_tasks", "chat_rooms", "coding_workspaces"):
+            connection.execute(f"DROP TABLE {table}")
+        self._create_schema(connection)
+        self._save_chat(connection, chat)
+        self._save_coding(connection, coding)
+
+    def _migrate(self, connection):
+        for domain, filename, collection, save in (
+            ("chat", "rooms.json", "rooms", self._save_chat),
+            ("coding", "coding_sessions.json", "workspaces", self._save_coding),
+        ):
+            marker = f"migration_{domain}_v1"
+            if connection.execute("SELECT 1 FROM metadata WHERE key=?", (marker,)).fetchone():
+                continue
+            path = self.db_path.parent / filename
+            if path.exists():
+                with path.open(encoding="utf-8") as source:
+                    state = json.load(source)
+                if not isinstance(state, dict) or (state and collection not in state) or not isinstance(state.get(collection, {}), dict):
+                    raise ValueError(f"Invalid {domain} session state")
+                if domain == "coding" and state and state.get("version") != 1:
+                    raise ValueError("Invalid coding session state")
+                if state:
+                    save(connection, state)
+            self._set_meta(connection, marker, True)
+
+    def save_chat(self, state):
+        with self._connect() as connection:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                self._save_chat(connection, state)
+
+    def save_coding(self, state):
+        with self._connect() as connection:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                self._save_coding(connection, state)
+
+    @staticmethod
+    def _metadata(connection, key, default):
+        row = connection.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def load_chat(self):
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("BEGIN")
+            state = self._metadata(connection, "chat_state", {})
+            rooms = {}
+            for row in connection.execute("SELECT * FROM chat_rooms ORDER BY position"):
+                room, nested = self._unpack(row, self.ROOM_FIELDS, "extra_json")
+                if "messages" in nested:
+                    room["messages"] = [self._unpack(message, self.CHAT_MESSAGE_FIELDS, "metadata_json")[0] for message in connection.execute("SELECT * FROM chat_messages WHERE room_id=? ORDER BY msg_index", (row["room_id"],))]
+                rooms[row["room_id"]] = room
+            if self._metadata(connection, "chat_rooms_present", True):
+                state["rooms"] = rooms
+            return state
+
+    def load_coding(self):
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("BEGIN")
+            state = self._metadata(connection, "coding_state", {"version": 1, "active_workspace_id": None})
+            workspaces = {}
+            for row in connection.execute("SELECT * FROM coding_workspaces ORDER BY position"):
+                workspace, nested = self._unpack(row, self.WORKSPACE_FIELDS, "extra_json")
+                if "tasks" in nested:
+                    tasks = {}
+                    for task_row in connection.execute("SELECT * FROM coding_tasks WHERE workspace_id=? ORDER BY position", (row["workspace_id"],)):
+                        task, task_nested = self._unpack(task_row, self.TASK_FIELDS, "extra_json")
+                        if "messages" in task_nested:
+                            task["messages"] = [self._unpack(message, self.CODING_MESSAGE_FIELDS, "metadata_json")[0] for message in connection.execute("SELECT * FROM coding_messages WHERE task_id=? ORDER BY msg_index", (task_row["task_id"],))]
+                        tasks[task_row["task_id"]] = task
+                    workspace["tasks"] = tasks
+                workspaces[row["workspace_id"]] = workspace
+            if self._metadata(connection, "coding_workspaces_present", True):
+                state["workspaces"] = workspaces
+            return state
