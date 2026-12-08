@@ -1,5 +1,6 @@
 import json
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -77,13 +78,38 @@ def test_prompt_assist_and_invalid_response(image_client, monkeypatch, tmp_path)
     class FakeOllama:
         def generate(self, **kwargs):
             calls.append(kwargs)
-            return {"response": json.dumps({"positive_prompt": "arcarmor, red armor", "negative_prompt": "blurry"})}
+            return {"response": json.dumps({"positive_prompt": "arcarmor, red armor", "negative_prompt": "people, landscape"})}
 
-    monkeypatch.setattr(image.ollama, "Client", lambda **kwargs: FakeOllama())
+    client_options = []
+    monkeypatch.setattr(image.ollama, "Client", lambda **kwargs: client_options.append(kwargs) or FakeOllama())
+    monkeypatch.setattr(image.settings, "IMAGE_PROMPT_ASSIST_TIMEOUT", 9.0)
+    monkeypatch.setattr(image.settings, "IMAGE_PROMPT_ASSIST_TEMPERATURE", 0.3)
+    monkeypatch.setattr(image.settings, "IMAGE_PROMPT_ASSIST_TOP_P", 0.8)
+    monkeypatch.setattr(image.settings, "IMAGE_PROMPT_ASSIST_NUM_CTX", 1024)
+    monkeypatch.setattr(image.settings, "IMAGE_PROMPT_ASSIST_NUM_PREDICT", 80)
+    monkeypatch.setattr(image.settings, "IMAGE_PROMPT_ASSIST_KEEP_ALIVE", "5m")
     response = client.post("/api/image/prompt-assist", json=request)
-    assert response.json()["positive_prompt"] == "arcarmor, red armor"
+    assert response.json() == {"positive_prompt": image.DEFAULT_POSITIVE_PREFIX + ", arcarmor, red armor", "negative_prompt": image.DEFAULT_NEGATIVE_PROMPT}
     assert calls[0]["system"] == "Example prompt"
+    assert client_options[0]["timeout"] == 9.0
+    assert calls[0]["options"] == {"temperature": 0.3, "top_p": 0.8, "num_ctx": 1024, "num_predict": 80}
+    assert calls[0]["keep_alive"] == "5m"
     assert json.loads(calls[0]["prompt"])["trigger_words"] == ["arcarmor"]
+    monkeypatch.setattr(FakeOllama, "generate", lambda self, **kwargs: {"response": json.dumps({"positive_prompt": "red armor", "negative_prompt": "people, blurry", "negative_evidence": "사람 없이"})})
+    excluded = client.post("/api/image/prompt-assist", json={**request, "text": "붉은 갑옷, 사람 없이", "model_family": "illustrious"})
+    assert excluded.json()["negative_prompt"] == image.DEFAULT_NEGATIVE_PROMPT + ", people, blurry"
+    ungrounded = client.post("/api/image/prompt-assist", json={**request, "text": "붉은 갑옷"})
+    assert ungrounded.json()["negative_prompt"] == image.DEFAULT_NEGATIVE_PROMPT
+    flux = client.post("/api/image/prompt-assist", json={**request, "model_family": "flux"})
+    assert flux.json() == {"positive_prompt": image.DEFAULT_POSITIVE_PREFIX + ", arcarmor, red armor", "negative_prompt": image.DEFAULT_NEGATIVE_PROMPT}
+    def timeout(self, **kwargs):
+        raise httpx.ReadTimeout("timed out")
+    monkeypatch.setattr(FakeOllama, "generate", timeout)
+    fallback = client.post("/api/image/prompt-assist", json=request)
+    assert fallback.status_code == 200
+    assert fallback.json()["positive_prompt"] == image.DEFAULT_POSITIVE_PREFIX + ", arcarmor"
+    assert fallback.json()["negative_prompt"] == image.DEFAULT_NEGATIVE_PROMPT
+    assert "변환되지 않았습니다" in fallback.json()["warning"]
     monkeypatch.setattr(FakeOllama, "generate", lambda self, **kwargs: {"response": "not json"})
     assert client.post("/api/image/prompt-assist", json=request).status_code == 502
     def unavailable(self, **kwargs):
@@ -96,3 +122,11 @@ def test_status_isolated_from_service(image_client, monkeypatch):
     client, _ = image_client
     monkeypatch.setattr(image.httpx, "get", lambda *args, **kwargs: type("Response", (), {"is_success": True})())
     assert client.get("/api/image/status").json() == {"connected": True, "url": "http://127.0.0.1:8188"}
+
+
+def test_prompt_template_contains_examples_and_default_tags():
+    template = (image.Path(image.PROMPTS_DIR) / "image_prompt_assist.md.example").read_text(encoding="utf-8")
+    assert "1girl, solo, black hair, brown eyes, long hair, straight hair" in template
+    assert "1girl, solo, silver hair, blue eyes, school uniform, smile" in template
+    assert image.DEFAULT_POSITIVE_PREFIX == "masterpiece, best quality, amazing quality, very aesthetic, absurdres"
+    assert image.DEFAULT_NEGATIVE_PROMPT == "lowres, (bad), text, error, fewer, extra, missing, worst quality, jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, chromatic aberration, signature, extra digits, artistic error, username, scan, [abstract]"

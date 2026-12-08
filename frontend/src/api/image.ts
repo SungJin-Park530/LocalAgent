@@ -74,6 +74,6 @@ export const imageApi = {
   upscale: (generation_id: number, onEvent: (event: StreamEvent) => void) => imageStream('/api/image/upscale', { generation_id }, onEvent, 1),
   history: () => request<ImageGeneration[]>('/api/image/history'),
   deleteHistory: (id: number) => request<{ deleted: number }>(`/api/image/history/${id}`, 'DELETE'),
-  promptAssist: (text: string, model_family: 'sdxl' | 'flux', trigger_words: string[]) => request<{ positive_prompt: string; negative_prompt: string }>('/api/image/prompt-assist', 'POST', { text, model_family, trigger_words }),
+  promptAssist: (text: string, model_family: 'sdxl' | 'flux', trigger_words: string[]) => request<{ positive_prompt: string; negative_prompt: string; warning?: string }>('/api/image/prompt-assist', 'POST', { text, model_family, trigger_words }),
   imageUrl: (id: number) => `/api/image/history/${id}/image`,
 }

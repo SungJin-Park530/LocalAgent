@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Literal
@@ -11,10 +12,27 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from backend.state_store import StateStore
+from config import settings
 from config.settings import PROMPTS_DIR
 
 
 router = APIRouter(prefix="/api/image", tags=["image"])
+
+DEFAULT_POSITIVE_PREFIX = "masterpiece, best quality, amazing quality, very aesthetic, absurdres"
+DEFAULT_NEGATIVE_PROMPT = "lowres, (bad), text, error, fewer, extra, missing, worst quality, jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, chromatic aberration, signature, extra digits, artistic error, username, scan, [abstract]"
+EXCLUSION_PATTERN = re.compile(r"없|제외|빼|빼고|말고|않|금지|without|exclude|avoid|\bno\b", re.IGNORECASE)
+
+
+def _merge_tags(*values: str) -> str:
+    tags = []
+    seen = set()
+    for value in values:
+        for item in value.split(","):
+            tag = item.strip()
+            if tag and tag.casefold() not in seen:
+                tags.append(tag)
+                seen.add(tag.casefold())
+    return ", ".join(tags)
 
 
 class ImageSettings(BaseModel):
@@ -38,7 +56,7 @@ class ImageSettings(BaseModel):
 
 class PromptAssistInput(BaseModel):
     text: str = Field(min_length=1, max_length=10000)
-    model_family: Literal["sdxl", "flux"]
+    model_family: Literal["sdxl", "illustrious", "flux"]
     trigger_words: list[str] = Field(default_factory=list, max_length=50)
 
 
@@ -117,16 +135,25 @@ def prompt_assist(data: PromptAssistInput):
         prompt_path = Path(PROMPTS_DIR) / "image_prompt_assist.md"
         if not prompt_path.is_file():
             prompt_path = Path(PROMPTS_DIR) / "image_prompt_assist.md.example"
-        response = ollama.Client(timeout=120).generate(
+        response = ollama.Client(timeout=settings.IMAGE_PROMPT_ASSIST_TIMEOUT).generate(
             model=model,
             format="json",
+            options={"temperature": settings.IMAGE_PROMPT_ASSIST_TEMPERATURE, "top_p": settings.IMAGE_PROMPT_ASSIST_TOP_P, "num_ctx": settings.IMAGE_PROMPT_ASSIST_NUM_CTX, "num_predict": settings.IMAGE_PROMPT_ASSIST_NUM_PREDICT},
+            keep_alive=settings.IMAGE_PROMPT_ASSIST_KEEP_ALIVE,
             system=prompt_path.read_text(encoding="utf-8").strip(),
             prompt=json.dumps({"description": data.text, "model_family": data.model_family, "trigger_words": data.trigger_words}, ensure_ascii=False),
         )
         result = json.loads(response["response"])
         if not isinstance(result, dict) or not all(isinstance(result.get(key), str) for key in ("positive_prompt", "negative_prompt")):
             raise ValueError("Invalid prompt response")
-        return {key: result[key] for key in ("positive_prompt", "negative_prompt")}
+        evidence = result.get("negative_evidence", "")
+        additional_negative = result["negative_prompt"] if isinstance(evidence, str) and evidence.strip() and evidence in data.text and EXCLUSION_PATTERN.search(evidence) else ""
+        return {
+            "positive_prompt": _merge_tags(DEFAULT_POSITIVE_PREFIX, *data.trigger_words, result["positive_prompt"]),
+            "negative_prompt": _merge_tags(DEFAULT_NEGATIVE_PROMPT, additional_negative),
+        }
+    except (httpx.TimeoutException, TimeoutError):
+        return {"positive_prompt": _merge_tags(DEFAULT_POSITIVE_PREFIX, *data.trigger_words), "negative_prompt": DEFAULT_NEGATIVE_PROMPT, "warning": "프롬프트 변환이 지연되어 기본 태그만 적용했습니다. 입력 내용은 변환되지 않았습니다."}
     except (ollama.ResponseError, httpx.HTTPError, ConnectionError, OSError, ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=502, detail=f"프롬프트 변환에 실패했습니다: {error}") from error
 
