@@ -49,7 +49,7 @@ class StateStore:
             "CREATE TABLE IF NOT EXISTS coding_workspaces (workspace_id TEXT PRIMARY KEY, project_name TEXT, root_path TEXT, connected INTEGER, active_task_id TEXT, coding_model_config_json TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS coding_tasks (task_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES coding_workspaces(workspace_id) ON DELETE CASCADE, title TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS coding_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES coding_tasks(task_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, steps_json TEXT, created_at TEXT, metadata_json TEXT NOT NULL, UNIQUE (task_id, msg_index))",
-            "CREATE TABLE IF NOT EXISTS image_settings (id INTEGER PRIMARY KEY CHECK (id = 1), comfyui_url TEXT NOT NULL DEFAULT 'http://127.0.0.1:8188', comfyui_root_path TEXT NOT NULL DEFAULT '', train_python_path TEXT NOT NULL DEFAULT '', prompt_llm_model TEXT NOT NULL DEFAULT '', ui_mode TEXT NOT NULL DEFAULT 'easy' CHECK (ui_mode IN ('easy', 'advanced')), default_gen_preset TEXT NOT NULL DEFAULT 'balanced', default_train_preset TEXT NOT NULL DEFAULT 'standard', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE IF NOT EXISTS image_settings (id INTEGER PRIMARY KEY CHECK (id = 1), comfyui_url TEXT NOT NULL DEFAULT 'http://127.0.0.1:8188', comfyui_root_path TEXT NOT NULL DEFAULT '', train_python_path TEXT NOT NULL DEFAULT '', prompt_llm_model TEXT NOT NULL DEFAULT '', tagger_model TEXT NOT NULL DEFAULT '', ui_mode TEXT NOT NULL DEFAULT 'easy' CHECK (ui_mode IN ('easy', 'advanced')), default_gen_preset TEXT NOT NULL DEFAULT 'balanced', default_train_preset TEXT NOT NULL DEFAULT 'standard', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS image_generations (id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL CHECK (mode IN ('txt2img', 'img2img')), prompt TEXT NOT NULL, negative_prompt TEXT NOT NULL DEFAULT '', base_model TEXT NOT NULL DEFAULT '', loras_json TEXT NOT NULL DEFAULT '[]', width INTEGER NOT NULL, height INTEGER NOT NULL, steps INTEGER NOT NULL, cfg REAL NOT NULL, seed INTEGER NOT NULL, image_path TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS trained_loras (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, file_path TEXT NOT NULL, trigger_word TEXT NOT NULL DEFAULT '', base_model TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         ]
@@ -172,6 +172,9 @@ class StateStore:
         self._delete_missing(connection, "coding_workspaces", {}, "workspace_id", set(workspaces))
 
     def _upgrade_schema(self, connection):
+        image_columns = {row[1] for row in connection.execute("PRAGMA table_info(image_settings)")}
+        if image_columns and "tagger_model" not in image_columns:
+            connection.execute("ALTER TABLE image_settings ADD COLUMN tagger_model TEXT NOT NULL DEFAULT ''")
         columns = {row[1] for row in connection.execute("PRAGMA table_info(chat_rooms)")}
         if "payload" not in columns:
             return

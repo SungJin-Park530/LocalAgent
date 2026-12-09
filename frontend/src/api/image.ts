@@ -6,6 +6,7 @@ export interface ImageSettings {
   comfyui_root_path: string
   train_python_path: string
   prompt_llm_model: string
+  tagger_model: string
   ui_mode: 'easy' | 'advanced'
   default_gen_preset: string
   default_train_preset: string
@@ -62,6 +63,7 @@ export const imageApi = {
   settings: () => request<ImageSettings>('/api/image/settings'),
   saveSettings: (settings: ImageSettings) => request<ImageSettings>('/api/image/settings', 'PUT', settings),
   status: () => request<{ connected: boolean; url: string }>('/api/image/status'),
+  unloadVram: () => request<{ success: boolean; status: string; detail?: string }>('/api/image/vram/unload', 'POST'),
   models: () => request<ImageModels>('/api/image/models'),
   dataset: (folder: string) => request<ImageDataset>('/api/image/lora/dataset', 'POST', { folder }),
   datasetImageUrl: (folder: string, filename: string) => `/api/image/lora/dataset/image?${new URLSearchParams({ folder, filename })}`,

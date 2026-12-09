@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import binascii
 import io
@@ -15,6 +16,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from backend import comfy_image
+from backend.vram import unload_ollama_models
 from backend.routers import image
 from backend.sse import format_sse_event
 from config.settings import DATA_DIR
@@ -49,10 +51,10 @@ class GenerationInput(BaseModel):
     ratio: Literal["1:1", "16:9", "9:16"] = "1:1"
     preset: Literal["fast", "balanced", "high"] = "balanced"
     steps: int | None = Field(default=None, ge=1, le=150)
-    cfg: float | None = Field(default=None, ge=0, le=30)
+    cfg: float | None = Field(default=None, ge=1, le=30)
     seed: int | None = Field(default=None, ge=-1, le=2**53 - 1)
     batch: int = Field(default=1, ge=1, le=8)
-    denoise: float = Field(default=0.7, ge=0, le=1)
+    denoise: float = Field(default=0.7)
     reference_image_base64: str | None = Field(default=None, max_length=MAX_REQUEST_BYTES)
     reference_generation_id: int | None = Field(default=None, gt=0)
     _name = field_validator("base_model")(model_name)
@@ -64,6 +66,8 @@ class GenerationInput(BaseModel):
             raise ValueError("img2img requires exactly one reference; txt2img requires none")
         if not self.prompt.strip():
             raise ValueError("Prompt cannot be blank")
+        if self.mode == "img2img" and not 0.05 <= self.denoise <= 1.0:
+            raise ValueError("img2img denoise must be between 0.05 and 1.0")
         return self
 
 
@@ -190,11 +194,13 @@ async def generate_image(request: Request):
             validate_image(reference)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+    await asyncio.to_thread(unload_ollama_models)
     params = data.model_dump(exclude={"reference_image_base64", "reference_generation_id"})
     params["width"], params["height"] = comfy_image.RATIOS[data.ratio]
     default_steps, default_cfg = comfy_image.PRESETS[data.preset]
     params["steps"] = data.steps if data.steps is not None else default_steps
     params["cfg"] = data.cfg if data.cfg is not None else default_cfg
+    params["denoise"] = 1.0 if data.mode == "txt2img" else data.denoise
     params["seed"] = data.seed if data.seed is not None and data.seed >= 0 else secrets.randbits(53)
     return stream(store, image._settings(store)["comfyui_url"], params, reference)
 
@@ -212,6 +218,7 @@ async def upscale_image(request: Request):
         params = GenerationInput(mode="img2img", prompt=row["prompt"], negative_prompt=row["negative_prompt"], base_model=row["base_model"], loras=loras, steps=row["steps"], cfg=row["cfg"], seed=row["seed"], reference_generation_id=data.generation_id).model_dump()
     except (ValueError, ValidationError, TypeError) as error:
         raise HTTPException(422, "Invalid source image or generation parameters") from error
+    await asyncio.to_thread(unload_ollama_models)
     params.update(width=width * 2, height=height * 2, batch=1, denoise=0.35)
     return stream(store, image._settings(store)["comfyui_url"], params, reference, True)
 

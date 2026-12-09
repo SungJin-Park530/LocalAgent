@@ -40,6 +40,7 @@ class ImageSettings(BaseModel):
     comfyui_root_path: str = ""
     train_python_path: str = ""
     prompt_llm_model: str = ""
+    tagger_model: str = ""
     ui_mode: Literal["easy", "advanced"] = "easy"
     default_gen_preset: str = "balanced"
     default_train_preset: str = "standard"
@@ -85,7 +86,7 @@ def put_settings(data: ImageSettings):
         with connection:
             connection.execute("INSERT OR IGNORE INTO image_settings (id) VALUES (1)")
             connection.execute(
-                "UPDATE image_settings SET comfyui_url=?, comfyui_root_path=?, train_python_path=?, prompt_llm_model=?, ui_mode=?, default_gen_preset=?, default_train_preset=?, updated_at=CURRENT_TIMESTAMP WHERE id=1",
+                "UPDATE image_settings SET comfyui_url=?, comfyui_root_path=?, train_python_path=?, prompt_llm_model=?, tagger_model=?, ui_mode=?, default_gen_preset=?, default_train_preset=?, updated_at=CURRENT_TIMESTAMP WHERE id=1",
                 tuple(values.values()),
             )
     return _settings(store)
@@ -100,6 +101,13 @@ def get_status():
     except httpx.HTTPError:
         connected = False
     return {"connected": connected, "url": url}
+
+
+@router.post("/vram/unload")
+def unload_vram():
+    from backend.vram import unload_comfy_models
+
+    return unload_comfy_models(_settings(get_store())["comfyui_url"])
 
 
 @router.get("/models")

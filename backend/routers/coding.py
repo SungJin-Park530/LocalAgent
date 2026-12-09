@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 import coding_manager
 from backend.runtime import cancellation_registry, coding_runtime, coding_state_lock
 from backend.sse import format_sse_event
+from backend.vram import yield_comfy_vram
 from coding_engine import resolve_model_profile, stream_coding_agent, warmup_coding_model
 from tools.coding_workspace import ASSET_EXTENSIONS, is_binary_or_asset, list_project_tree, read_text_safe, resolve_safe_path, write_text_safe
 
@@ -412,4 +413,5 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
             finally:
                 finish(completed, steps, pending_plan)
 
+    yield_comfy_vram()
     return CodingStreamingResponse(CodingStream(generate(), event, lambda: finish(False, [], None)))

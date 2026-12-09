@@ -158,6 +158,17 @@ def test_schema_columns_keys_and_constraints(tmp_path):
             assert "AUTOINCREMENT" in sql.upper()
 
 
+def test_image_settings_upgrade_adds_tagger_model_without_losing_values(tmp_path):
+    db_path = tmp_path / "app_state.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE image_settings (id INTEGER PRIMARY KEY, comfyui_url TEXT NOT NULL, comfyui_root_path TEXT NOT NULL, train_python_path TEXT NOT NULL, prompt_llm_model TEXT NOT NULL)")
+        connection.execute("INSERT INTO image_settings VALUES (1, 'http://localhost:8188', 'root', 'python.exe', 'text-model')")
+        connection.execute("CREATE TABLE chat_rooms (id TEXT PRIMARY KEY)")
+    StateStore(db_path)
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute("SELECT prompt_llm_model, tagger_model FROM image_settings WHERE id=1").fetchone() == ("text-model", "")
+
+
 def test_saved_columns_roundtrip_types_absence_and_order(tmp_path):
     store = StateStore(tmp_path / "app_state.db")
     chat = {"rooms": {"z": {"name": "Room", "model": 17, "persona": None, "selected_tools": ["files"], "extra": [False], "messages": [{"role": None, "content": {"parts": [1, False, None]}, "created_at": 0, "other": {"x": 1}}, {"content": "", "role": [1]}, {}]}, "a": {"name": "Other"}}}

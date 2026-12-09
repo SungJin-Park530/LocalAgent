@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from backend import lora_training
+from backend.vram import unload_ollama_models, yield_comfy_vram
 from backend.routers import image
 from config.settings import PROMPTS_DIR
 
@@ -86,9 +87,9 @@ def auto_tag(data: AutoTagInput):
     trigger = data.trigger_word.strip()
     if not trigger:
         raise HTTPException(status_code=422, detail="Trigger word cannot be empty")
-    model = image._settings(image.get_store())["prompt_llm_model"].strip()
+    model = image._settings(image.get_store())["tagger_model"].strip()
     if not model:
-        raise HTTPException(status_code=400, detail="Configure an Ollama vision model")
+        raise HTTPException(status_code=400, detail="이미지 설정에서 데이터셋 자동 태깅용 비전 모델을 지정하세요.")
     try:
         folder = lora_training.dataset_folder(data.folder)
         images = lora_training.list_images(folder)
@@ -97,6 +98,7 @@ def auto_tag(data: AutoTagInput):
         if not data.overwrite and any(lora_training.caption_path(path).exists() for path in images):
             raise lora_training.LoraError("Caption already exists; set overwrite to true", 409)
         client = ollama.Client(timeout=120)
+        yield_comfy_vram()
         prompt_path = Path(PROMPTS_DIR) / "image_auto_tag.md"
         if not prompt_path.is_file():
             prompt_path = Path(PROMPTS_DIR) / "image_auto_tag.md.example"
@@ -127,7 +129,9 @@ def train(data: TrainInput):
         raise HTTPException(status_code=422, detail="Trigger word cannot be empty")
     try:
         store = image.get_store()
-        job = lora_training.prepare_training(image._settings(store), data.model_dump())
+        image_settings = image._settings(store)
+        job = lora_training.prepare_training(image_settings, data.model_dump())
+        unload_ollama_models()
         return lora_training.manager.start(job, store)
     except lora_training.LoraError as error:
         raise _error(error) from error

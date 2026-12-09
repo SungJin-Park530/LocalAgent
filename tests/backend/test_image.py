@@ -22,8 +22,9 @@ def test_settings_defaults_and_roundtrip(image_client):
     settings = client.get("/api/image/settings").json()
     assert settings["comfyui_url"] == "http://127.0.0.1:8188"
     assert settings["ui_mode"] == "easy"
-    settings.update(prompt_llm_model="local-model", ui_mode="advanced")
+    settings.update(prompt_llm_model="local-model", tagger_model="vision-model", ui_mode="advanced")
     assert client.put("/api/image/settings", json=settings).json()["prompt_llm_model"] == "local-model"
+    assert client.get("/api/image/settings").json()["tagger_model"] == "vision-model"
     assert client.get("/api/image/settings").json()["ui_mode"] == "advanced"
     settings["ui_mode"] = "invalid"
     assert client.put("/api/image/settings", json=settings).status_code == 422
@@ -122,6 +123,15 @@ def test_status_isolated_from_service(image_client, monkeypatch):
     client, _ = image_client
     monkeypatch.setattr(image.httpx, "get", lambda *args, **kwargs: type("Response", (), {"is_success": True})())
     assert client.get("/api/image/status").json() == {"connected": True, "url": "http://127.0.0.1:8188"}
+
+
+def test_vram_unload_calls_comfy_free(image_client, monkeypatch):
+    import backend.vram
+
+    calls = []
+    monkeypatch.setattr(backend.vram, "unload_comfy_models", lambda url: calls.append(url) or {"success": True, "status": "unloaded"})
+    assert image_client[0].post("/api/image/vram/unload").json() == {"success": True, "status": "unloaded"}
+    assert calls == ["http://127.0.0.1:8188"]
 
 
 def test_prompt_template_contains_examples_and_default_tags():

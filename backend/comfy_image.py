@@ -17,6 +17,10 @@ TIMEOUT_SECONDS = 900
 
 
 def build_workflow(params: dict, uploaded_image: str | None = None, upscale: bool = False) -> dict:
+    steps = max(1, params.get("steps") or 1)
+    cfg = params.get("cfg")
+    cfg = 6.0 if cfg is None or cfg <= 0 else max(1.0, cfg)
+    denoise = 0.35 if upscale else 1.0 if params.get("mode") == "txt2img" else params.get("denoise", 0.7)
     graph = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": params["base_model"]}},
     }
@@ -51,8 +55,8 @@ def build_workflow(params: dict, uploaded_image: str | None = None, upscale: boo
             latent = ["repeat", 0]
     graph["sampler"] = {"class_type": "KSampler", "inputs": {
         "model": model, "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": latent,
-        "seed": params["seed"], "steps": params["steps"], "cfg": params["cfg"],
-        "sampler_name": "euler_ancestral", "scheduler": "normal", "denoise": 0.35 if upscale else params["denoise"],
+        "seed": params["seed"], "steps": steps, "cfg": cfg,
+        "sampler_name": "euler_ancestral", "scheduler": "normal", "denoise": denoise,
     }}
     graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["1", 2]}}
     graph["save"] = {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "localagent"}}

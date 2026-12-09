@@ -22,6 +22,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(room_manager, "load_room_state", lambda: load_rooms(room_path))
     monkeypatch.setattr(room_manager, "save_room_state", lambda rooms, active: save_rooms(rooms, active, room_path))
     monkeypatch.setattr(chat, "delete_room_checkpoint", lambda thread_id: None)
+    monkeypatch.setattr(chat, "yield_comfy_vram", lambda: {"success": True, "status": "unloaded"})
+    monkeypatch.setattr(coding, "yield_comfy_vram", lambda: {"success": True, "status": "unloaded"})
     with TestClient(app) as test_client:
         yield test_client
 

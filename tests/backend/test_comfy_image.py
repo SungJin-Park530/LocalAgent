@@ -31,6 +31,19 @@ def test_sdxl_workflow():
     assert graph["latent"]["inputs"]["batch_size"] == 2
 
 
+def test_workflow_sampler_parameter_guards():
+    values = {**parameters(), "mode": "txt2img", "denoise": 0, "cfg": 0, "steps": 0}
+    sampler = build_workflow(values)["sampler"]["inputs"]
+    assert sampler["denoise"] == 1.0
+    assert sampler["cfg"] == 6.0
+    assert sampler["steps"] == 1
+    values.update(mode="img2img", denoise=0.05, cfg=0.5, steps=2)
+    sampler = build_workflow(values, "upload.png")["sampler"]["inputs"]
+    assert sampler["denoise"] == 0.05
+    assert sampler["cfg"] == 1.0
+    assert sampler["steps"] == 2
+
+
 def test_image_workflows():
     graph = build_workflow(parameters(), "upload.png")
     assert graph["encode"]["inputs"]["pixels"] == ["load", 0]
@@ -53,6 +66,7 @@ def client(tmp_path, monkeypatch):
     store = StateStore(tmp_path / "state.db")
     monkeypatch.setattr(image, "get_store", lambda: store)
     monkeypatch.setattr(image_generation, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(image_generation, "unload_ollama_models", lambda: {"success": True, "status": "already_empty"})
     with TestClient(app) as test_client:
         yield test_client, store
 
@@ -109,6 +123,11 @@ def test_img2img_and_invalid_inputs(client, monkeypatch):
     assert test_client.post("/api/image/generate", json={**request, "reference_image_base64": base64.b64encode(b"invalid").decode()}).status_code == 422
     assert test_client.post("/api/image/generate", json={**request, "reference_generation_id": 1}).status_code == 422
     assert test_client.post("/api/image/generate", json={**request, "seed": 2**53}).status_code == 422
+    assert test_client.post("/api/image/generate", json={**request, "denoise": 0.049}).status_code == 422
+    assert test_client.post("/api/image/generate", json={**request, "cfg": 0}).status_code == 422
+    txt2img = {"mode": "txt2img", "prompt": "sun", "base_model": "base", "denoise": 0}
+    assert events(test_client.post("/api/image/generate", json=txt2img))[-1]["type"] == "complete"
+    assert calls[-1][0]["denoise"] == 1.0
     assert test_client.post("/api/image/upscale", json={"generation_id": 999}).status_code == 404
     monkeypatch.setattr(image_generation, "MAX_REQUEST_BYTES", 10)
     assert test_client.post("/api/image/generate", content=b"x" * 11).status_code == 413

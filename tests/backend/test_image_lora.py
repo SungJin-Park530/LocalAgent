@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import lora_training
+from backend import vram
 from backend.main import app
 from backend.routers import image
 from backend.state_store import StateStore
@@ -32,7 +33,9 @@ def environment(tmp_path, monkeypatch):
     (scripts / "sdxl_train_network.py").touch()
     image._settings(store)
     with store._connect() as connection, connection:
-        connection.execute("UPDATE image_settings SET comfyui_root_path=?, train_python_path=?, prompt_llm_model=? WHERE id=1", (str(root), str(python), "vision"))
+        connection.execute("UPDATE image_settings SET comfyui_root_path=?, train_python_path=?, prompt_llm_model=?, tagger_model=? WHERE id=1", (str(root), str(python), "text-model", "vision"))
+    monkeypatch.setattr("backend.routers.image_lora.unload_ollama_models", lambda: {"success": True, "status": "already_empty"})
+    monkeypatch.setattr("backend.routers.image_lora.yield_comfy_vram", lambda: {"success": True, "status": "unloaded"})
     with TestClient(app) as client:
         yield client, store, folder, root, manager
     if manager.thread is not None:
@@ -116,6 +119,15 @@ def test_auto_tag_conflict_and_explicit_overwrite(environment, monkeypatch):
     assert client.post("/api/image/lora/auto-tag", json=payload).status_code == 409
     assert len(calls) == 1
     assert client.post("/api/image/lora/auto-tag", json={**payload, "overwrite": True}).status_code == 200
+
+
+def test_auto_tag_requires_dedicated_tagger_model(environment):
+    client, store, folder, _, _ = environment
+    with store._connect() as connection, connection:
+        connection.execute("UPDATE image_settings SET tagger_model='' WHERE id=1")
+    response = client.post("/api/image/lora/auto-tag", json={"folder": str(folder), "trigger_word": "mytrigger"})
+    assert response.status_code == 400
+    assert "비전 모델" in response.json()["detail"]
 
 
 def fake_success(monkeypatch, recorded):

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 import room_manager
 from backend.runtime import cancellation_registry, room_state_lock
 from backend.sse import format_sse_event
+from backend.vram import yield_comfy_vram
 from config.settings import DEFAULT_PROFILE, MODEL_PROFILES
 from engine import delete_room_checkpoint, run_agent_engine
 from prompt_loader import get_available_custom_prompts, get_available_personas
@@ -304,10 +305,12 @@ def stream_room(room_id: str, data: ChatInput):
             message_index = len(room["messages"]) - 1
             _save(state)
             stream = ChatStream(room_id, room, message_index, data.message, data.profile_key or room["model"], cancel_event)
-            return ChatStreamingResponse(stream)
+            response = ChatStreamingResponse(stream)
         except BaseException:
             cancellation_registry.release(key, cancel_event)
             raise
+    yield_comfy_vram()
+    return response
 
 
 @router.post("/rooms/{room_id}/messages/{message_index}/tool-approval")
@@ -342,10 +345,12 @@ def decide_tool_approval(room_id: str, message_index: int, data: ToolApprovalInp
             room["context"]["room_id"] = room.get("thread_id") or room_id
             room["messages"].append({"role": "assistant", "blocks": []})
             _save(state)
-            return ChatStreamingResponse(ChatStream(room_id, room, len(room["messages"]) - 1, prompt, room["model"], cancel_event))
+            response = ChatStreamingResponse(ChatStream(room_id, room, len(room["messages"]) - 1, prompt, room["model"], cancel_event))
         except BaseException:
             cancellation_registry.release(key, cancel_event)
             raise
+    yield_comfy_vram()
+    return response
 
 
 @router.post("/rooms/{room_id}/cancel")
