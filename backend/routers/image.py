@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 import httpx
 import ollama
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -61,6 +61,11 @@ class PromptAssistInput(BaseModel):
     trigger_words: list[str] = Field(default_factory=list, max_length=50)
 
 
+class BatchDeleteInput(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    delete_file: bool = False
+
+
 def get_store() -> StateStore:
     return StateStore()
 
@@ -108,6 +113,32 @@ def unload_vram():
     from backend.vram import unload_comfy_models
 
     return unload_comfy_models(_settings(get_store())["comfyui_url"])
+
+
+@router.post("/server/start")
+def start_server():
+    from backend.comfy_server import manager
+
+    values = _settings(get_store())
+    try:
+        return manager.start(values["comfyui_url"], values["comfyui_root_path"])
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except OSError as error:
+        raise HTTPException(status_code=502, detail=f"ComfyUI 시작 실패: {error}") from error
+
+
+@router.post("/server/stop")
+def stop_server():
+    import subprocess
+    from backend.comfy_server import manager
+
+    try:
+        return manager.stop(_settings(get_store())["comfyui_url"])
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise HTTPException(status_code=502, detail=f"ComfyUI 종료 실패: {error}") from error
 
 
 @router.get("/models")
@@ -167,10 +198,18 @@ def prompt_assist(data: PromptAssistInput):
 
 
 @router.get("/history")
-def get_history():
+def get_history(q: str = Query(default="", max_length=200)):
+    sql = "SELECT * FROM image_generations"
+    params = []
+    keyword = q.strip()
+    if keyword:
+        pattern = "%" + keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        columns = ("prompt", "negative_prompt", "base_model", "loras_json", "CAST(seed AS TEXT)")
+        sql += " WHERE " + " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column in columns)
+        params = [pattern] * len(columns)
     with get_store()._connect() as connection:
         connection.row_factory = sqlite3.Row
-        return [dict(row) for row in connection.execute("SELECT * FROM image_generations ORDER BY created_at DESC, id DESC")]
+        return [dict(row) for row in connection.execute(sql + " ORDER BY created_at DESC, id DESC", params)]
 
 
 @router.get("/history/{generation_id}/image")
@@ -182,11 +221,28 @@ def get_history_image(generation_id: int):
     return FileResponse(row[0])
 
 
-@router.delete("/history/{generation_id}")
-def delete_history(generation_id: int):
+def _delete_generations(ids: list[int], delete_file: bool) -> tuple[list[int], int]:
+    from backend.routers import image_generation
+
+    unique = list(dict.fromkeys(ids))
+    marks = ",".join("?" * len(unique))
     with get_store()._connect() as connection:
         with connection:
-            deleted = connection.execute("DELETE FROM image_generations WHERE id=?", (generation_id,)).rowcount
+            rows = connection.execute(f"SELECT id, image_path FROM image_generations WHERE id IN ({marks})", unique).fetchall()
+            connection.execute(f"DELETE FROM image_generations WHERE id IN ({marks})", unique)
+    files = sum(1 for _, path in rows if delete_file and image_generation.delete_generated_file(path))
+    return [row[0] for row in rows], files
+
+
+@router.post("/history/batch-delete")
+def batch_delete_history(data: BatchDeleteInput):
+    deleted, files = _delete_generations(data.ids, data.delete_file)
+    return {"deleted": deleted, "files_deleted": files}
+
+
+@router.delete("/history/{generation_id}")
+def delete_history(generation_id: int, delete_file: bool = False):
+    deleted, files = _delete_generations([generation_id], delete_file)
     if not deleted:
         raise HTTPException(status_code=404, detail="생성 기록을 찾을 수 없습니다.")
-    return {"deleted": generation_id}
+    return {"deleted": generation_id, "file_deleted": files == 1}

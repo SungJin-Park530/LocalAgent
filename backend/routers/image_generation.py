@@ -3,9 +3,11 @@ import base64
 import binascii
 import io
 import json
+import os
 import secrets
 import sqlite3
 import warnings
+from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Literal
 from uuid import uuid4
@@ -92,6 +94,27 @@ def generated_dir() -> Path:
     return Path(DATA_DIR) / "generated_images"
 
 
+def generated_name(folder: Path, extension: str) -> str:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    sequence = 1 + sum(1 for _ in folder.glob(f"{stamp}_*"))
+    return f"{stamp}_{sequence:03d}_{uuid4().hex[:4]}.{extension}"
+
+
+def delete_generated_file(image_path: str) -> bool:
+    path = Path(image_path)
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return False
+    if path.is_symlink() or resolved.parent != generated_dir().resolve() or resolved.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") or not resolved.is_file():
+        return False
+    try:
+        os.remove(resolved)
+    except OSError:
+        return False
+    return True
+
+
 def safe_file(filename: str) -> Path:
     if not filename or filename in (".", "..") or "/" in filename or "\\" in filename or "\x00" in filename or PureWindowsPath(filename).drive or Path(filename).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
         raise HTTPException(404, "Image not found")
@@ -138,7 +161,7 @@ def save_generation(store, params: dict, content: bytes):
     extension, width, height = validate_image(content)
     folder = generated_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{uuid4().hex}.{extension}"
+    path = folder / generated_name(folder, extension)
     created = False
     try:
         with path.open("xb") as output:

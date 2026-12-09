@@ -2,13 +2,15 @@ import asyncio
 import base64
 import io
 import json
+import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend import comfy_image
-from backend.comfy_image import PRESETS, RATIOS, build_workflow
+from backend.comfy_image import PRESETS, RATIOS, build_workflow, convert_weight_syntax
 from backend.main import app
 from backend.routers import image, image_generation
 from backend.state_store import StateStore
@@ -169,7 +171,7 @@ def test_existing_output_is_not_removed_on_collision(client, tmp_path, monkeypat
     folder.mkdir()
     path = folder / "collision.png"
     path.write_bytes(png())
-    monkeypatch.setattr(image_generation, "uuid4", lambda: type("Id", (), {"hex": "collision"})())
+    monkeypatch.setattr(image_generation, "generated_name", lambda folder, extension: "collision.png")
     with pytest.raises(FileExistsError):
         image_generation.save_generation(client[1], {**parameters(), "mode": "txt2img"}, png())
     assert path.read_bytes() == png()
@@ -298,3 +300,88 @@ def test_comfy_execution_error(client, monkeypatch):
     monkeypatch.setattr(comfy_image.httpx, "AsyncClient", Client)
     result = events(client[0].post("/api/image/generate", json={"mode": "txt2img", "prompt": "sun", "base_model": "base"}))
     assert result == [{"type": "error", "payload": {"detail": "sampler failed"}}]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("1.2::tag name::", "(tag name:1.2)"),
+    ("1.2::tag", "(tag:1.2)"),
+    ("1.2::red hair, blue eyes::, 0.8::smile, solo", "(red hair, blue eyes:1.2), (smile:0.8), solo"),
+    ("masterpiece, 1.3::a b, 0.7::c::", "masterpiece, (a b:1.3), (c:0.7)"),
+    ("-1::bad hands::", "(bad hands:-1)"),
+    ("(tag:1.2), 1girl, embedding:name", "(tag:1.2), 1girl, embedding:name"),
+    ("2::", "2::"),
+])
+def test_nai_weight_syntax_conversion(text, expected):
+    assert convert_weight_syntax(text) == expected
+
+
+def test_workflow_converts_weights_without_changing_stored_params():
+    values = {**parameters(), "prompt": "1.2::sun light::, rain", "negative_prompt": "1.4::blur"}
+    graph = build_workflow(values)
+    assert graph["positive"]["inputs"]["text"] == "(sun light:1.2), rain"
+    assert graph["negative"]["inputs"]["text"] == "(blur:1.4)"
+    assert values["prompt"] == "1.2::sun light::, rain"
+
+
+def save_row(store, **extra):
+    return image_generation.save_generation(store, {**parameters(), "mode": "txt2img", **extra}, png())
+
+
+def test_generated_filenames_sort_in_creation_order(client):
+    names = [Path(save_row(client[1])["image_path"]).name for _ in range(4)]
+    assert all(re.fullmatch(r"\d{8}_\d{6}_\d{3}_[0-9a-f]{4}\.png", name) for name in names)
+    assert names == sorted(names)
+    assert len(set(names)) == 4
+
+
+def test_history_search_filters_text_model_lora_and_seed(client):
+    test_client, store = client
+    save_row(store, prompt="Red Dragon", seed=111)
+    save_row(store, prompt="blue sky", negative_prompt="no dragon", base_model="Illustrious", seed=222)
+    save_row(store, prompt="cat", loras=[{"name": "style_lora", "weight": 0.8}], seed=333)
+
+    def search(keyword):
+        return sorted(row["prompt"] for row in test_client.get("/api/image/history", params={"q": keyword}).json())
+
+    assert search("dragon") == ["Red Dragon", "blue sky"]
+    assert search("ILLUSTRIOUS") == ["blue sky"]
+    assert search("style_lora") == ["cat"]
+    assert search("333") == ["cat"]
+    assert search("100%") == []
+    assert len(search("   ")) == 3
+    assert len(search("")) == 3
+
+
+def test_single_delete_removes_file_only_when_requested(client):
+    test_client, store = client
+    kept, removed = save_row(store), save_row(store)
+    kept_path, removed_path = Path(kept["image_path"]), Path(removed["image_path"])
+    assert test_client.delete(f"/api/image/history/{kept['id']}").json() == {"deleted": kept["id"], "file_deleted": False}
+    assert kept_path.is_file()
+    response = test_client.delete(f"/api/image/history/{removed['id']}", params={"delete_file": "true"})
+    assert response.json() == {"deleted": removed["id"], "file_deleted": True}
+    assert not removed_path.exists()
+    assert test_client.delete(f"/api/image/history/{removed['id']}").status_code == 404
+
+
+def test_batch_delete_removes_files_only_inside_generated_dir(client, tmp_path):
+    test_client, store = client
+    first, second, third = save_row(store), save_row(store), save_row(store)
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(png())
+    with store._connect() as connection, connection:
+        cursor = connection.execute("INSERT INTO image_generations (mode, prompt, base_model, width, height, steps, cfg, seed, image_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                    ("txt2img", "escape", "base", 16, 16, 24, 6, 42, str(tmp_path / "generated_images" / ".." / "outside.png")))
+        escape_id = cursor.lastrowid
+    ids = [first["id"], second["id"], escape_id, 99999]
+    response = test_client.post("/api/image/history/batch-delete", json={"ids": ids, "delete_file": True})
+    assert response.status_code == 200
+    assert sorted(response.json()["deleted"]) == sorted([first["id"], second["id"], escape_id])
+    assert response.json()["files_deleted"] == 2
+    assert not Path(first["image_path"]).exists() and not Path(second["image_path"]).exists()
+    assert outside.is_file() and Path(third["image_path"]).is_file()
+    response = test_client.post("/api/image/history/batch-delete", json={"ids": [third["id"]]})
+    assert response.json() == {"deleted": [third["id"]], "files_deleted": 0}
+    assert Path(third["image_path"]).is_file()
+    assert test_client.get("/api/image/history").json() == []
+    assert test_client.post("/api/image/history/batch-delete", json={"ids": []}).status_code == 422

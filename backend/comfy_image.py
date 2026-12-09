@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import re
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -14,6 +15,18 @@ PRESETS = {"fast": (16, 5.5), "balanced": (24, 6.0), "high": (32, 6.5)}
 RATIOS = {"1:1": (1024, 1024), "16:9": (1216, 832), "9:16": (832, 1216)}
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 TIMEOUT_SECONDS = 900
+
+_WEIGHT_START = r"(?<![\w.:])-?\d+(?:\.\d+)?::"
+_NAI_WEIGHT = re.compile(rf"(?<![\w.:])(-?\d+(?:\.\d+)?)::(?:(?P<closed>(?:(?!{_WEIGHT_START}|::).)+)::|(?P<open>[^,\n]+))", re.DOTALL)
+
+
+def convert_weight_syntax(text: str) -> str:
+    """Convert NovelAI `1.2::tag::` weights to ComfyUI `(tag:1.2)`; an unclosed weight ends at the next comma."""
+    def replace(match: re.Match) -> str:
+        body = (match.group("closed") or match.group("open")).strip()
+        return f"({body}:{match.group(1)})" if body else match.group(0)
+
+    return _NAI_WEIGHT.sub(replace, text)
 
 
 def build_workflow(params: dict, uploaded_image: str | None = None, upscale: bool = False) -> dict:
@@ -33,8 +46,8 @@ def build_workflow(params: dict, uploaded_image: str | None = None, upscale: boo
         }}
         model, clip = [node, 0], [node, 1]
     graph["clip"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": clip, "stop_at_clip_layer": -2}}
-    graph["positive"] = {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": params["prompt"]}}
-    graph["negative"] = {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": params["negative_prompt"]}}
+    graph["positive"] = {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": convert_weight_syntax(params["prompt"])}}
+    graph["negative"] = {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": convert_weight_syntax(params["negative_prompt"])}}
     if uploaded_image is None:
         graph["latent"] = {"class_type": "EmptyLatentImage", "inputs": {
             "width": params["width"], "height": params["height"], "batch_size": params["batch"],
