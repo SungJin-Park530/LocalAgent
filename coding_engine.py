@@ -16,6 +16,7 @@ from tools.coding_workspace import (
     resolve_safe_path,
     verify_modified_files,
 )
+from utils.tool_call_fallback import recover_tool_calls
 
 
 READ_TOOL_NAMES = frozenset({"list_project_tree", "get_repo_map", "read_file_lines", "search_in_project"})
@@ -158,6 +159,7 @@ def _run_graph_events(
         retries = state["zero_write_retries"]
         while True:
             response = runner.invoke(model_messages)
+            response = recover_tool_calls(response, tool_by_name)
             if phase != "act" or response.tool_calls or (state["has_written"] and snapshot_manager.get_modified_files()):
                 break
             if retries >= MAX_ZERO_WRITE_RETRIES:

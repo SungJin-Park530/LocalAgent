@@ -1,7 +1,5 @@
 import os
 import sqlite3
-import time
-import json
 from pathlib import Path
 from typing import Annotated, Generator, Literal, Optional, TypedDict
 
@@ -35,6 +33,7 @@ from prompt_loader import assemble_system_prompt
 from room_manager import TOOL_GROUP_SCHEMAS, get_tool_schemas_for_prompt_tools
 from router_semantic import classify_intent
 from tools import CHAT_TOOLS, TOOL_REGISTRY
+from utils.tool_call_fallback import recover_tool_calls
 
 THINKING_SOFT_CAP_CHARS = 4000
 
@@ -186,18 +185,8 @@ def agent_node(
     # ---------------------------------------------------------
     # [방어 로직] 모델이 tool_calls 대신 텍스트로 JSON을 뱉었을 때 구제
     # ---------------------------------------------------------
-    if not response.tool_calls and response.content.strip().startswith("{") and "name" in response.content:
-        try:
-            parsed = json.loads(response.content.strip())
-            if "name" in parsed:
-                # 랭체인 규격 tool_calls 딕셔너리로 강제 복원
-                response.tool_calls = [{
-                    "name": parsed["name"],
-                    "args": parsed.get("arguments", {}),
-                    "id": f"call_{int(time.time())}"
-                }]
-        except Exception:
-            pass  # 단순 일반 대화 JSON 형태일 경우 무시
+    if target_tools:
+        response = recover_tool_calls(response, (tool.name for tool in target_tools))
     # ---------------------------------------------------------
 
     return {"messages": [response]}

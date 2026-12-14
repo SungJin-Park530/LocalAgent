@@ -296,3 +296,66 @@ def test_recursion_limit_closes_pending_tool_calls(tmp_path):
     results = {message.tool_call_id for message in messages if isinstance(message, ToolMessage)}
     assert calls == results
     assert "단계 수 제한" in messages[-1].content
+
+
+def test_act_recovers_fenced_triple_quoted_json_tool_calls(tmp_path):
+    target = tmp_path / "game.py"
+    target.write_text("# old\nx = 1\n", encoding="utf-8")
+    fenced_response = (
+        "### [1. 수정 적용]\n"
+        "```python\n"
+        "for r in [0, 2]:\n"
+        "    pass\n"
+        "```\n\n"
+        "```json\n"
+        "{\n"
+        '  "name": "replace_in_file",\n'
+        '  "arguments": {\n'
+        '    "file_path": "game.py",\n'
+        '    "old_block": """\n# old\nx = 1\n""",\n'
+        '    "new_block": """\n# new\nx = 2\n"""\n'
+        "  }\n"
+        "}\n"
+        "```\n\n"
+        "```json\n"
+        '{"name": "read_file_lines", "arguments": {"file_path": "game.py"}}\n'
+        "```"
+    )
+    model = FakeModel([AIMessage(content=fenced_response), AIMessage(content="수정 완료")])
+    events = list(stream_coding_agent([HumanMessage(content="수정해줘")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert target.read_text(encoding="utf-8") == "# new\nx = 2\n"
+    assert [step["tool"] for step in events[-1]["steps_log"]] == ["replace_in_file", "read_file_lines"]
+    assert all(step["ok"] is True for step in events[-1]["steps_log"])
+    assert events[-1]["content"] == "수정 완료"
+
+
+def test_act_recovers_create_file_from_fenced_json(tmp_path):
+    response = (
+        "파일을 생성합니다.\n"
+        "```json\n"
+        "{\n"
+        '  "name": "create_or_overwrite_file",\n'
+        '  "arguments": {\n'
+        '    "file_path": "hello.py",\n'
+        '    "content": """\ndef greet():\n    return "hi"\n"""\n'
+        "  }\n"
+        "}\n"
+        "```"
+    )
+    model = FakeModel([AIMessage(content=response), AIMessage(content="생성 완료")])
+    events = list(stream_coding_agent([HumanMessage(content="생성해줘")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert (tmp_path / "hello.py").read_text(encoding="utf-8") == 'def greet():\n    return "hi"\n'
+    assert "✅ 문법 검증 통과: hello.py" in events[-1]["verification"]
+
+
+def test_plan_does_not_recover_disallowed_write_tool_json(tmp_path):
+    response = (
+        "계획입니다.\n"
+        "```json\n"
+        '{"name": "create_or_overwrite_file", "arguments": {"file_path": "bad.py", "content": "pass"}}\n'
+        "```"
+    )
+    model = FakeModel([AIMessage(content=response)])
+    events = list(run_coding_agent([HumanMessage(content="계획 세워줘")], tmp_path, "plan", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert not (tmp_path / "bad.py").exists()
+    assert events[-1] == {"type": "done", "phase": "plan", "stopped": False}
