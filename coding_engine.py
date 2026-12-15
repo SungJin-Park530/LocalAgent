@@ -1,5 +1,7 @@
+import json
 from pathlib import Path
 from typing import Annotated, Literal, TypedDict
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_ollama import ChatOllama
@@ -24,10 +26,16 @@ MAX_FAILURES = 3
 COMPACT_MIN_CHARS = 500
 MAX_ZERO_WRITE_RETRIES = 2
 ZERO_WRITE_REMINDER = (
-    "아직 실제 파일이 생성되거나 수정되지 않았습니다. 텍스트 설명으로 끝내지 말고 반드시 "
-    "create_or_overwrite_file 또는 replace_in_file 도구를 호출하여 디스크에 파일을 반영한 뒤 보고하세요."
+    "아직 실제 파일이 생성되거나 수정되지 않았습니다. JSON이나 코드블록을 본문에 출력하지 말고 "
+    "바인딩된 도구를 네이티브 tool_calls로 호출하세요. 파일 수정에는 "
+    "create_or_overwrite_file 또는 replace_in_file을 사용하세요."
 )
 ZERO_WRITE_WARNING = "[⚠️ 주의: 이번 실행에서 실제로 생성되거나 수정된 파일이 없습니다.]"
+REPLACE_FAILURE_HINT = (
+    "부분 수정에 연속 실패했습니다. read_file_lines로 확인한 전체 내용을 바탕으로 "
+    "create_or_overwrite_file을 사용해 파일 전체를 덮어쓰세요. "
+    "기존 파일은 allow_overwrite=True로 호출하세요."
+)
 
 
 class CodingState(TypedDict):
@@ -38,6 +46,30 @@ class CodingState(TypedDict):
     tool_index: int
     has_written: bool
     zero_write_retries: int
+    failed_replace_path: str | None
+    failed_replace_count: int
+
+
+def _restore_text_tool_calls(response: AIMessage, allowed_names: set[str]) -> AIMessage:
+    if response.tool_calls or not isinstance(response.content, str):
+        return response
+    decoder = json.JSONDecoder()
+    calls = []
+    position = 0
+    while (position := response.content.find("{", position)) != -1:
+        try:
+            value, end = decoder.raw_decode(response.content, position)
+        except json.JSONDecodeError:
+            position += 1
+            continue
+        position = end
+        if not isinstance(value, dict):
+            continue
+        name = value.get("name")
+        arguments = value.get("arguments", value.get("parameters"))
+        if isinstance(name, str) and name in allowed_names and isinstance(arguments, dict):
+            calls.append({"name": name, "args": arguments, "id": str(uuid4()), "type": "tool_call"})
+    return response.model_copy(update={"content": "", "tool_calls": calls}) if calls else response
 
 
 def _compact_coding_messages(messages: list[BaseMessage], recent_window: int = 6) -> list[BaseMessage]:
@@ -157,13 +189,14 @@ def _run_graph_events(
         model_messages = [SystemMessage(content=system_prompt), *_compact_coding_messages(state["messages"])]
         retries = state["zero_write_retries"]
         while True:
-            response = runner.invoke(model_messages)
+            response = _restore_text_tool_calls(runner.invoke(model_messages), set(tool_by_name))
             if phase != "act" or response.tool_calls or (state["has_written"] and snapshot_manager.get_modified_files()):
                 break
             if retries >= MAX_ZERO_WRITE_RETRIES:
                 response = response.model_copy(update={"content": f"{ZERO_WRITE_WARNING}\n\n{response.content}"})
                 break
-            model_messages.extend([response, HumanMessage(content=ZERO_WRITE_REMINDER)])
+            if retries == state["zero_write_retries"]:
+                model_messages.append(HumanMessage(content=ZERO_WRITE_REMINDER))
             retries += 1
         return {"messages": [response], "tool_index": 0, "zero_write_retries": retries}
 
@@ -173,6 +206,13 @@ def _run_graph_events(
         assistant = next(message for message in reversed(state["messages"]) if isinstance(message, AIMessage))
         call = assistant.tool_calls[state["tool_index"]]
         name = call["name"]
+        replace_path = None
+        if name == "replace_in_file" and isinstance(call["args"].get("file_path"), str):
+            try:
+                replace_path = str(resolve_safe_path(root, call["args"]["file_path"]))
+            except (OSError, ValueError, PermissionError, RuntimeError):
+                pass
+        replace_count = 0
         if failures >= MAX_FAILURES:
             result, failed = "[Error] 연속 실패로 도구 실행이 중단되었습니다.", True
         else:
@@ -183,6 +223,10 @@ def _run_graph_events(
                 failed = _failed_tool_result(name, result)
             except Exception as error:
                 result, failed = f"[Error] {type(error).__name__}: {error}", True
+            if failed and replace_path:
+                replace_count = state["failed_replace_count"] + 1 if replace_path == state["failed_replace_path"] else 1
+                if replace_count >= 2:
+                    result = f"{result}\n{REPLACE_FAILURE_HINT}"
             failures = failures + 1 if failed else 0
             details = (details + [f"{name}: {result}"])[-MAX_FAILURES:] if failed else []
         output = ToolMessage(content=result, name=name, tool_call_id=call["id"], status="error" if failed else "success")
@@ -190,7 +234,8 @@ def _run_graph_events(
             name in WRITE_TOOL_NAMES and not failed and bool(snapshot_manager.get_modified_files())
         )
         return {"messages": [output], "consecutive_failures": failures, "failure_details": details,
-            "tool_index": state["tool_index"] + 1, "has_written": has_written}
+            "tool_index": state["tool_index"] + 1, "has_written": has_written,
+            "failed_replace_path": replace_path if replace_count else None, "failed_replace_count": replace_count}
 
     def after_tool(state: CodingState):
         assistant = next(message for message in reversed(state["messages"]) if isinstance(message, AIMessage))
@@ -221,7 +266,8 @@ def _run_graph_events(
         for update in compiled.stream(
             {"messages": _remove_blocked_plan_writes(messages) if phase == "act" else list(messages),
              "consecutive_failures": 0, "failure_details": [], "stopped": False,
-             "tool_index": 0, "has_written": False, "zero_write_retries": 0},
+             "tool_index": 0, "has_written": False, "zero_write_retries": 0,
+             "failed_replace_path": None, "failed_replace_count": 0},
             config={"recursion_limit": 40}, stream_mode="updates",
         ):
             for node, values in update.items():
@@ -256,6 +302,28 @@ def _tool_detail(name: str, arguments: dict) -> str:
     return path
 
 
+def _tool_context(name: str, arguments: dict) -> str:
+    path = str(arguments.get("file_path") or arguments.get("sub_dir") or ".")
+    reason = arguments.get("reason")
+    reason = " ".join(reason.split())[:160] if isinstance(reason, str) else ""
+    if not reason:
+        if name == "read_file_lines":
+            reason = f"기존 코드 확인 ({arguments.get('start_line', 1)}~{arguments.get('end_line', 200)}행)"
+        elif name == "replace_in_file":
+            reason = "기존 코드의 일부 수정"
+        elif name == "create_or_overwrite_file":
+            reason = "전체 코드 덮어쓰기" if arguments.get("allow_overwrite") is True else "파일 작성"
+        elif name == "search_in_project":
+            reason = f"프로젝트 검색: {str(arguments.get('query', ''))[:100]}"
+        elif name == "get_repo_map":
+            reason = "코드 구조 확인"
+        elif name == "list_project_tree":
+            reason = "프로젝트 파일 목록 확인"
+        else:
+            reason = "도구 실행"
+    return f"{path} — {reason}"
+
+
 def stream_coding_agent(
     messages: list[BaseMessage], workspace_root: str | Path, phase: Literal["plan", "act"],
     snapshot_manager: WorkspaceSnapshotManager, profile_key: str = DEFAULT_PROFILE, *, model=None, pinned_files=None,
@@ -280,10 +348,12 @@ def stream_coding_agent(
                 content = message.content if isinstance(message.content, str) else str(message.content)
             for index, call in enumerate(message.tool_calls):
                 step = {"step": len(steps) + 1, "tool": call["name"],
-                        "detail": _tool_detail(call["name"], call["args"]), "ok": None, "summary": ""}
+                    "detail": _tool_detail(call["name"], call["args"]),
+                    "context": _tool_context(call["name"], call["args"]), "ok": None, "summary": ""}
                 steps.append(step)
                 calls[call["id"]] = step
-                start = {"type": "tool_start", "step": step["step"], "tool": step["tool"], "detail": step["detail"]}
+                start = {"type": "tool_start", "step": step["step"], "tool": step["tool"],
+                         "detail": step["detail"], "context": step["context"]}
                 if index == 0:
                     start.update(message=message, node=event["node"])
                 yield start
@@ -294,7 +364,7 @@ def stream_coding_agent(
                 step["ok"] = message.status != "error" and not _failed_tool_result(step["tool"], result)
                 step["summary"] = result.splitlines()[0] if result.splitlines() else ""
                 yield {"type": "tool_end", "step": step["step"], "tool": step["tool"],
-                      "ok": step["ok"], "summary": step["summary"], "message": message, "node": event["node"]}
+                        "context": step["context"], "ok": step["ok"], "summary": step["summary"], "message": message, "node": event["node"]}
 
 
 def run_coding_agent(

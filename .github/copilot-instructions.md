@@ -11,17 +11,19 @@
 - `pytest.ini` limits automatic collection to `tests/`. Keep `practice/` scripts and archived `legacy/streamlit_ui/tests/` outside current automated runs; do not pull legacy UI tests into the active suite unless a task explicitly targets that archived app.
 - Keep tests runnable without external services such as Ollama. Isolate file and database I/O with `tmp_path` or `:memory:`. Keep fixtures function-scoped when they own temporary paths, mutable application state, database state, or monkeypatches; widen fixture scope only for immutable, expensive setup that is demonstrably safe to share.
 
-### Test-Skip Rules
-- For purely visual frontend changes (CSS classes, z-index, popup clipping/overflow, spacing, typography, colors, icons, or markup-only layout changes), do not run `pytest` and do not add UI regression tests. Run `npm run build` from `frontend/` only; a successful TypeScript check and Vite bundle build is sufficient verification for this work type.
-- For documentation-only or example/configuration documentation changes, including `README.md`, `*.md.example`, and `.github/copilot-instructions.md`, do not run tests.
-- These skip rules apply only when the change is limited to the listed work type. If the same task also changes business logic or a backend contract, apply the matching targeted rule below.
+### Fast Feedback
+- During implementation, run the focused commands for each affected domain:
+	- Chat: `.\.venv\Scripts\python.exe -m pytest tests/chat -q`
+	- Coding mode: `.\.venv\Scripts\python.exe -m pytest tests/coding -q`
+	- Backend core, database, or server: `.\.venv\Scripts\python.exe -m pytest tests/backend/core -q`
+	- Image studio: `.\.venv\Scripts\python.exe -m pytest tests/backend/image -q`
+	- LoRA training or tagging: `.\.venv\Scripts\python.exe -m pytest tests/backend/lora -q`
+	- VRAM management: `.\.venv\Scripts\python.exe -m pytest tests/backend/vram -q`
+- For visual-only frontend work, do not add UI regression tests. For documentation-only changes, no domain-specific test is required during implementation.
 
-### Targeted Test Rules
-- For `frontend/` API clients, SSE streaming hooks, or state parsing logic, run `npm run build` from `frontend/`. Skip `pytest` unless a backend contract also changed.
-- For `backend/` routers, SSE serialization, or runtime state, run `pytest tests/backend -q` only.
-- For `coding_engine.py`, `coding_manager.py`, or `tools/coding_workspace.py`, run `pytest tests/coding -q` only.
-- For `engine.py`, `router_semantic.py`, `room_manager.py`, or general chat tools, run `pytest tests/chat -q` only.
-- Run the full `pytest -q` suite only for common-core refactors that span multiple domains.
+### Final Integration Verification
+- Before the final report for every task, run `.\.venv\Scripts\python.exe -m pytest tests/chat tests/coding tests/backend -q` to check cross-domain regressions. Report any failure or blocker explicitly.
+- For any frontend change, also run `npm run build` from `frontend/` before the final report.
 
 ### Regression Test Criteria
 - Add regression tests for business logic or safety-boundary changes, including data-loss prevention, file-sandbox path isolation, AST syntax guards, zero-write prevention, SSE serialization integrity, and API status contracts.

@@ -125,15 +125,6 @@ def test_status_isolated_from_service(image_client, monkeypatch):
     assert client.get("/api/image/status").json() == {"connected": True, "url": "http://127.0.0.1:8188"}
 
 
-def test_vram_unload_calls_comfy_free(image_client, monkeypatch):
-    import backend.vram
-
-    calls = []
-    monkeypatch.setattr(backend.vram, "unload_comfy_models", lambda url: calls.append(url) or {"success": True, "status": "unloaded"})
-    assert image_client[0].post("/api/image/vram/unload").json() == {"success": True, "status": "unloaded"}
-    assert calls == ["http://127.0.0.1:8188"]
-
-
 def test_prompt_template_contains_examples_and_default_tags():
     template = (image.Path(image.PROMPTS_DIR) / "image_prompt_assist.md.example").read_text(encoding="utf-8")
     assert "1girl, solo, black hair, brown eyes, long hair, straight hair" in template

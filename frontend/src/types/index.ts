@@ -108,6 +108,7 @@ export interface CodingStep {
   step: number
   tool: string
   detail?: string
+  context?: string
   ok: boolean | null
   summary?: string
 }

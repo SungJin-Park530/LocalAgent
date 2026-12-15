@@ -382,7 +382,7 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
                     messages.append(message)
                 kind = item["type"]
                 if kind == "tool_start":
-                    steps.append({"step": item["step"], "tool": item["tool"], "detail": item.get("detail", ""), "ok": None, "summary": ""})
+                    steps.append({"step": item["step"], "tool": item["tool"], "detail": item.get("detail", ""), "context": item.get("context", ""), "ok": None, "summary": ""})
                 elif kind == "tool_end":
                     step = next((entry for entry in steps if entry["step"] == item["step"]), None)
                     if step is not None:

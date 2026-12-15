@@ -32,7 +32,7 @@ export function useCodingAgentStream() {
       if (event.type === 'tool_start') {
         const step: CodingStep = {
           step: Number(payload.step), tool: String(payload.tool),
-          detail: String(payload.detail ?? ''), ok: null, summary: '',
+          detail: String(payload.detail ?? ''), context: String(payload.context ?? ''), ok: null, summary: '',
         }
         setStepsLog(previous => [...previous, step])
       } else if (event.type === 'tool_end') {

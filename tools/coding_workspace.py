@@ -5,7 +5,7 @@ import re
 from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Annotated, Any, NamedTuple
 
 from langchain_core.tools import StructuredTool, tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -29,6 +29,7 @@ ASSET_EXTENSIONS = frozenset({
     ".dll", ".so", ".dylib", ".bin", ".class", ".jar",
 })
 MAX_TREE_ITEMS = 500
+ToolReason = Annotated[str, Field(description="Short Korean description of the purpose of this tool call")]
 
 
 class TextFile(NamedTuple):
@@ -43,7 +44,11 @@ def resolve_safe_path(workspace_root: str | Path, target_path: str | Path) -> Pa
         raise FileNotFoundError(f"Workspace does not exist: {root}")
     if not root.is_dir():
         raise NotADirectoryError(f"Workspace is not a directory: {root}")
-    target = Path(target_path)
+    target = Path(str(target_path).replace("\\", "/"))
+    if (not target.is_absolute() and len(target.parts) > 1
+            and os.path.normcase(target.parts[0]) == os.path.normcase(root.name)
+            and not (root / target.parts[0]).is_dir()):
+        target = Path(*target.parts[1:])
     resolved = (root / target).resolve()
     if not resolved.is_relative_to(root):
         raise PermissionError(f"Path is outside the workspace: {target}")
@@ -255,7 +260,7 @@ def _javascript_symbols(content: str) -> list[str]:
 
 
 @tool("list_project_tree")
-def coding_list_project_tree(sub_dir: str = ".", max_depth: int = 3) -> str:
+def coding_list_project_tree(sub_dir: str = ".", max_depth: int = 3, reason: ToolReason = "") -> str:
     """List the workspace directory tree, optionally starting at a subdirectory."""
     root = get_active_workspace()
     directory = resolve_safe_path(root, sub_dir)
@@ -265,7 +270,7 @@ def coding_list_project_tree(sub_dir: str = ".", max_depth: int = 3) -> str:
 
 
 @tool
-def get_repo_map(sub_dir: str = ".", max_files: int = 40) -> str:
+def get_repo_map(sub_dir: str = ".", max_files: int = 40, reason: ToolReason = "") -> str:
     """Summarize Python and TypeScript/JavaScript declarations in the workspace."""
     root = get_active_workspace()
     if max_files < 1:
@@ -294,7 +299,7 @@ def get_repo_map(sub_dir: str = ".", max_files: int = 40) -> str:
 
 
 @tool
-def read_file_lines(file_path: str, start_line: int = 1, end_line: int = 200) -> str:
+def read_file_lines(file_path: str, start_line: int = 1, end_line: int = 200, reason: ToolReason = "") -> str:
     """Read a bounded line range from a workspace file with line numbers."""
     root = get_active_workspace()
     if start_line < 1 or end_line < start_line:
@@ -313,7 +318,7 @@ def read_file_lines(file_path: str, start_line: int = 1, end_line: int = 200) ->
 
 
 @tool
-def search_in_project(query: str, sub_dir: str = ".", file_ext: str = "", case_sensitive: bool = False) -> str:
+def search_in_project(query: str, sub_dir: str = ".", file_ext: str = "", case_sensitive: bool = False, reason: ToolReason = "") -> str:
     """Search workspace text files for literal matches and return bounded line results."""
     root = get_active_workspace()
     if not query:
@@ -525,7 +530,7 @@ def _adjust_indentation(new_block: str, old_indent: str, original_indent: str) -
 
 
 @tool
-def replace_in_file(file_path: str, old_block: str, new_block: str) -> str:
+def replace_in_file(file_path: str, old_block: str, new_block: str, reason: ToolReason = "") -> str:
     """Replace one unique code block in a workspace text file with syntax validation."""
     root = get_active_workspace()
     path = resolve_safe_path(root, file_path)
@@ -579,7 +584,7 @@ def replace_in_file(file_path: str, old_block: str, new_block: str) -> str:
 
 
 @tool
-def create_or_overwrite_file(file_path: str, content: str, allow_overwrite: bool = False) -> str:
+def create_or_overwrite_file(file_path: str, content: str, allow_overwrite: bool = False, reason: ToolReason = "") -> str:
     """Create a workspace text file or explicitly overwrite an existing one."""
     root = get_active_workspace()
     path = resolve_safe_path(root, file_path)

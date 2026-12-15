@@ -44,15 +44,18 @@ export function StepTimelineCard({ steps, isRunning = false, stopped = false }: 
       const status = active ? '진행 중' : interrupted ? '중단됨' : step.ok ? '완료' : '실패'
       const Icon = active ? LoaderCircle : interrupted ? CircleStop : step.ok ? CheckCircle2 : XCircle
       const color = active ? 'text-arc' : interrupted ? 'text-amber-600' : step.ok ? 'text-emerald-600' : 'text-red-600'
-      return <details key={`${step.step}-${index}`} className="group rounded-md border border-line bg-slate-50 text-sm">
-        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 marker:content-none">
+      return <details key={`${step.step}-${index}`} data-ui="coding-tool-step" className="group rounded-md border border-line bg-white text-sm">
+        <summary className="flex cursor-pointer list-none items-start gap-2 px-3 py-2 marker:content-none">
           <Icon size={16} aria-hidden="true" className={`shrink-0 ${color} ${active ? 'animate-spin' : ''}`} />
-          <span className="min-w-0 flex-1 break-all font-medium text-slate-700">{step.step}. {step.tool}</span>
-          <span className={`shrink-0 text-xs ${color}`}>{status}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words font-medium text-slate-800">{step.context || step.detail || step.tool}</span>
+            <span className="mt-1 block break-words text-xs text-slate-500">{step.step}. {step.tool}{step.context && step.detail ? ` · ${step.detail}` : ''}</span>
+          </span>
+          <span className={`shrink-0 rounded border border-current px-1.5 py-0.5 text-xs ${color}`}>{status}</span>
           <ChevronDown size={15} aria-hidden="true" className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
         </summary>
-        {(step.detail || step.summary) && <div className="space-y-2 border-t border-line px-3 py-2 text-xs text-slate-600">
-          {step.detail && <div className="whitespace-pre-wrap break-words">{step.detail}</div>}
+        {((step.detail && !step.context) || step.summary) && <div className="space-y-2 border-t border-line px-3 py-2 text-xs text-slate-600">
+          {step.detail && !step.context && <div className="whitespace-pre-wrap break-words">{step.detail}</div>}
           {step.summary && <div className="whitespace-pre-wrap break-words">{step.summary}</div>}
         </div>}
       </details>
