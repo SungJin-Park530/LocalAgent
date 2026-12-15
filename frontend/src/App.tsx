@@ -5,12 +5,18 @@ import { NavigationRail } from './components/layout/NavigationRail'
 import type { Mode } from './components/layout/NavigationRail'
 import { ImageWorkspace } from './components/image/ImageWorkspace'
 import { useOllamaHealth } from './hooks/useOllamaHealth'
+import { useSystemMetricsStream } from './hooks/useSystemMetricsStream'
+import { useAiRuntime } from './hooks/useAiRuntime'
+import { SystemContext } from './hooks/systemContext'
+import { SystemDashboard } from './components/dashboard/SystemDashboard'
 
 export default function App() {
   const [mode, setMode] = useState<Mode>('chat')
   const [visitedCode, setVisitedCode] = useState(false)
   const [visitedImage, setVisitedImage] = useState(false)
   const health = useOllamaHealth(10000)
+  const stream = useSystemMetricsStream()
+  const ai = useAiRuntime()
 
   function changeMode(next: Mode) {
     if (next === 'code') setVisitedCode(true)
@@ -18,12 +24,13 @@ export default function App() {
     setMode(next)
   }
 
-  return <div data-ui="app-shell" className="flex h-dvh min-h-[420px] overflow-hidden bg-canvas">
-    <NavigationRail mode={mode} onModeChange={changeMode} health={health} />
+  return <SystemContext.Provider value={{ stream, ai, openDashboard: () => changeMode('dashboard') }}><div data-ui="app-shell" className="flex h-dvh min-h-[420px] overflow-hidden bg-canvas">
+    <NavigationRail mode={mode} onModeChange={changeMode} />
     <div className="min-w-0 flex-1 overflow-hidden">
+      {mode === 'dashboard' && <SystemDashboard />}
       <div hidden={mode !== 'chat'} className="h-full"><ChatWorkspace health={health} /></div>
       {visitedCode && <div hidden={mode !== 'code'} className="h-full"><CodingWorkspace health={health} /></div>}
       {visitedImage && <div hidden={mode !== 'image'} className="h-full"><ImageWorkspace /></div>}
     </div>
-  </div>
+  </div></SystemContext.Provider>
 }

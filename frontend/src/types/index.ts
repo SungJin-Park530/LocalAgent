@@ -2,13 +2,16 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 export type MessageFeedback = 1 | -1 | null
 
 export interface OllamaStatus {
+  status?: 'stopped' | 'starting' | 'running'
+  port?: number
+  pid?: number | null
   connected: boolean
   message: string
   models: string[]
 }
 
 export interface OllamaStartResult {
-  status: 'already_running' | 'starting'
+  status: 'already_running' | 'starting' | 'running'
   message: string
   models: string[]
 }

@@ -136,13 +136,11 @@ def put_settings(data: ImageSettings):
 
 @router.get("/status")
 def get_status():
+    from backend.comfy_server import manager
+
     url = _settings(get_store())["comfyui_url"]
-    try:
-        response = httpx.get(f"{url}/system_stats", timeout=2.0, follow_redirects=False, trust_env=False)
-        connected = response.is_success
-    except httpx.HTTPError:
-        connected = False
-    return {"connected": connected, "url": url}
+    status = manager.status(url)
+    return {**status, "connected": status["status"] == "running", "url": url}
 
 
 @router.post("/vram/unload")

@@ -5,6 +5,7 @@ import type { ImageGeneration, ImageModel, ImageModels, ImageSettings } from '..
 import { ImageSettingsModal } from './ImageSettingsModal'
 import { ImageTrainView } from './ImageTrainView'
 import { ImageGenerateView } from './ImageGenerateView'
+import { SystemIndicator } from '../layout/SystemIndicator'
 
 export function ImageWorkspace() {
   const [tab, setTab] = useState<'generate' | 'train'>('generate')
@@ -36,6 +37,7 @@ export function ImageWorkspace() {
       if (!active) return
       setConnected(result.connected)
       if (result.connected && serverAction === 'starting') setServerAction(null)
+      else if (result.status === 'starting' && serverAction === null) setServerAction('starting')
     }).catch(() => { if (active) setConnected(false) })
     void refreshStatus()
     const timer = window.setInterval(refreshStatus, serverAction === 'starting' ? 1500 : 30000)
@@ -78,7 +80,7 @@ export function ImageWorkspace() {
     <header data-ui="image-studio-header" className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-line bg-white px-4 py-2">
       <h1 className="mr-2 text-sm font-bold text-slate-800">이미지 스튜디오</h1>
       <div role="tablist" aria-label="이미지 스튜디오 탭" className="flex rounded-md bg-rail p-1">{([['generate', '이미지 생성'], ['train', 'LoRA 학습']] as const).map(([value, label]) => <button key={value} data-ui={`image-tab-${value}`} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)} className={`rounded px-3 py-1.5 text-xs font-semibold ${tab === value ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}>{label}</button>)}</div>
-      <div className="ml-auto flex flex-wrap items-center gap-2"><span data-ui="comfyui-status-badge" className={`whitespace-nowrap rounded px-2 py-1 text-xs ${connected ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-500'}`}>{connected ? '● ComfyUI 연결됨' : '○ ComfyUI 미연결'}</span><button data-ui="comfyui-server-toggle-btn" type="button" disabled={!settings || serverAction !== null} onClick={() => void toggleServer()} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"><Power size={15} />{serverAction === 'starting' ? 'ComfyUI 기동 중...' : serverAction === 'stopping' ? 'ComfyUI 종료 중...' : connected ? 'ComfyUI 종료' : 'ComfyUI 시작'}</button><button data-ui="image-settings-btn" type="button" disabled={!settings} onClick={() => setSettingsOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"><Settings2 size={15} /> 이미지 설정</button></div>
+      <div className="ml-auto flex flex-wrap items-center gap-2"><span data-ui="comfyui-status-badge" className={`whitespace-nowrap rounded px-2 py-1 text-xs ${connected ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-500'}`}>{connected ? '● ComfyUI 연결됨' : '○ ComfyUI 미연결'}</span><button data-ui="comfyui-server-toggle-btn" type="button" disabled={!settings || serverAction !== null} onClick={() => void toggleServer()} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"><Power size={15} />{serverAction === 'starting' ? 'ComfyUI 기동 중...' : serverAction === 'stopping' ? 'ComfyUI 종료 중...' : connected ? 'ComfyUI 종료' : 'ComfyUI 시작'}</button><button data-ui="image-settings-btn" type="button" disabled={!settings} onClick={() => setSettingsOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"><Settings2 size={15} /> 이미지 설정</button><SystemIndicator /></div>
     </header>
     {error && <div role="alert" className="flex shrink-0 items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label="오류 닫기">닫기</button></div>}
     {settings && <><div className={tab === 'generate' ? 'min-h-0 flex-1' : 'hidden'}><ImageGenerateView settings={settings} connected={connected} models={models} history={history} setHistory={setHistory} selectedLora={selectedLora} /></div><div className={tab === 'train' ? 'min-h-0 flex-1' : 'hidden'}><ImageTrainView checkpoints={models.checkpoints} trained={models.trained_loras} initialPreset={settings.default_train_preset} onModelsChanged={refreshModels} onUseLora={model => { setSelectedLora(previous => ({ model, sequence: (previous?.sequence ?? 0) + 1 })); setTab('generate') }} /></div></>}

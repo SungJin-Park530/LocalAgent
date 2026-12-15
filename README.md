@@ -74,6 +74,13 @@ npm run dev
 - **도구 사전 점검 & Smart Pass**: 비활성화된 도구가 필요한 요청은 `preflight_node`가 모델 호출 전에 먼저 안내하며, 작업 단서가 충분하면 되묻지 않고 즉시 도구를 실행합니다.
 - **샌드박스 코딩 에이전트**: 지정된 워크스페이스 경로 바깥 접근을 차단(`Path Jail`)하고, Python 저장 전/후 AST 구문 검증, 빈손 종료(Zero-Write) 방지 가드, 턴 단위 스냅샷 `Undo` 및 라인별 `Diff` 비교를 제공합니다.
 
+### 시스템 모니터링 API
+
+- `GET /api/system/metrics`: 현재 자원 표본을 반환합니다. `GET /api/system/metrics/stream`은 연결별로 1초마다 같은 형식의 SSE `data`를 보냅니다.
+- 메모리와 VRAM의 `gb`는 GiB(1024³바이트), 디스크 속도의 `mb_s`는 MiB/s, 네트워크의 `kbps`는 1000비트/s입니다. 속도는 첫 표본에서 0이며, 디스크 카운터를 드라이브에 대응할 수 없으면 해당 속도는 `null`입니다. NVIDIA GPU 또는 개별 지표를 사용할 수 없으면 `null`입니다.
+- `GET /api/system/ai-runtime`: Ollama와 ComfyUI 상태를 반환합니다. 서버 또는 상세 조회를 사용할 수 없는 경우 관련 모델 목록이나 시스템 정보는 `null`입니다.
+- `POST /api/system/ollama/models/load` 및 `/api/system/ollama/models/unload`: `{"model": "모델명"}`으로 모델을 무기한 유지하며 로드하거나 즉시 언로드합니다. `POST /api/system/comfyui/vram/unload`는 ComfyUI 모델과 캐시를 해제합니다.
+
 ---
 
 <a id="tech-stack"></a>

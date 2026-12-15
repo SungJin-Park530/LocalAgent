@@ -50,5 +50,5 @@ export function useOllamaHealth(pollIntervalMs: number) {
     }
   }
 
-  return { status, error, isStarting, refresh, start }
+  return { status, error, isStarting: isStarting || status?.status === 'starting', refresh, start }
 }

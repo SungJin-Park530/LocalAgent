@@ -15,6 +15,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(system.router)
+app.include_router(system.ollama_router)
 app.include_router(coding.router)
 app.include_router(chat.router)
 app.include_router(messages.router)

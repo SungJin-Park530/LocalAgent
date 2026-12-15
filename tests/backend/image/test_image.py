@@ -141,7 +141,8 @@ def test_prompt_assist_and_invalid_response(image_client, monkeypatch, tmp_path)
 def test_status_isolated_from_service(image_client, monkeypatch):
     client, _ = image_client
     monkeypatch.setattr(image.httpx, "get", lambda *args, **kwargs: type("Response", (), {"is_success": True})())
-    assert client.get("/api/image/status").json() == {"connected": True, "url": "http://127.0.0.1:8188"}
+    monkeypatch.setattr("backend.comfy_server.local_process.listening_pid", lambda port: 123)
+    assert client.get("/api/image/status").json() == {"connected": True, "url": "http://127.0.0.1:8188", "status": "running", "port": 8188, "pid": 123}
 
 
 def test_prompt_template_contains_examples_and_default_tags():

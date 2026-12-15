@@ -6,6 +6,8 @@ uvicorn
 pydantic
 numpy
 anyio
+psutil
+nvidia-ml-py
 
 # 랭그래프 및 랭체인 코어
 langgraph

@@ -16,26 +16,13 @@ const health: ReturnType<typeof useOllamaHealth> = {
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-it('opens the offline health control and starts Ollama', async () => {
-  render(<NavigationRail mode="chat" onModeChange={() => {}} health={health} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Ollama 연결 설정' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Ollama 백그라운드 실행' }))
-  await waitFor(() => expect(health.start).toHaveBeenCalledOnce())
-})
-
-it('renders the Ollama popup in the top-level layer and closes on outside interaction', () => {
-  render(<NavigationRail mode="chat" onModeChange={() => {}} health={health} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Ollama 연결 설정' }))
-
-  const popup = screen.getByRole('region', { name: 'Ollama 상태' })
-  expect(popup.parentElement).toBe(document.body)
-  expect(popup.className).toContain('z-[1000]')
-
-  fireEvent.pointerDown(popup)
-  expect(screen.getByRole('region', { name: 'Ollama 상태' })).not.toBeNull()
-
-  fireEvent.pointerDown(document.body)
-  expect(screen.queryByRole('region', { name: 'Ollama 상태' })).toBeNull()
+it('opens the dashboard from the first navigation item', () => {
+  const changeMode = vi.fn()
+  render(<NavigationRail mode="chat" onModeChange={changeMode} />)
+  const items = screen.getByRole('navigation').querySelectorAll('button')
+  expect(items[0].getAttribute('aria-label')).toBe('대시보드')
+  fireEvent.click(items[0])
+  expect(changeMode).toHaveBeenCalledWith('dashboard')
 })
 
 it('manages rooms and streams an Enter submission without duplicating saved messages', async () => {

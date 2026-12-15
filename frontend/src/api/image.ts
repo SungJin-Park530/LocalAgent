@@ -65,7 +65,7 @@ export function loraModelName(model: ImageModel, root: string): string {
 export const imageApi = {
   settings: () => request<ImageSettings>('/api/image/settings'),
   saveSettings: (settings: ImageSettings) => request<ImageSettings>('/api/image/settings', 'PUT', settings),
-  status: () => request<{ connected: boolean; url: string }>('/api/image/status'),
+  status: () => request<{ connected: boolean; url: string; status: 'stopped' | 'starting' | 'running'; port: number; pid: number | null }>('/api/image/status'),
   unloadVram: () => request<{ success: boolean; status: string; detail?: string }>('/api/image/vram/unload', 'POST'),
   startServer: () => request<{ status: string; pid: number | null }>('/api/image/server/start', 'POST'),
   stopServer: () => request<{ status: string; pid: number | null; vram?: { success: boolean; detail?: string } }>('/api/image/server/stop', 'POST'),
