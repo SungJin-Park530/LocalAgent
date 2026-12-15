@@ -258,6 +258,37 @@ def test_fuzzy_ambiguity_and_missing_are_rejected(tmp_path, write_tools):
     assert path.read_text(encoding="utf-8") == "  same\n    same\n"
 
 
+def test_replace_range_hints_and_global_fallback(tmp_path, write_tools):
+    tools, _ = write_tools
+    path = tmp_path / "sample.py"
+    path.write_text("# header\n" * 25 + "def example():\n    if True:\n        return 1\n", encoding="utf-8")
+    result = tools["replace_in_file"].invoke({"file_path": "sample.py", "old_block": "\nif True:\n    return 1\n\n",
+        "new_block": "if False:\n    return 2", "start_line": 1, "end_line": 3})
+    assert "수정 완료" in result
+    assert "    if False:\n        return 2\n" in path.read_text(encoding="utf-8")
+
+
+def test_replace_with_nearby_line_hint(tmp_path, write_tools):
+    tools, _ = write_tools
+    path = tmp_path / "sample.txt"
+    path.write_text("header\n" * 15 + "  target\n", encoding="utf-8")
+    result = tools["replace_in_file"].invoke({"file_path": "sample.txt", "old_block": "target",
+        "new_block": "changed", "start_line": 12, "end_line": 13})
+    assert "수정 완료" in result
+    assert path.read_text(encoding="utf-8").endswith("  changed\n")
+
+
+def test_replace_range_never_allows_ambiguous_matches(tmp_path, write_tools):
+    tools, _ = write_tools
+    path = tmp_path / "sample.txt"
+    original = "same\n" + "other\n" * 30 + "  same\n"
+    path.write_text(original, encoding="utf-8")
+    result = tools["replace_in_file"].invoke({"file_path": "sample.txt", "old_block": "same", "new_block": "changed",
+        "start_line": 1, "end_line": 2})
+    assert "2곳" in result and "L1" in result and "L32" in result
+    assert path.read_text(encoding="utf-8") == original
+
+
 def test_syntax_guard_and_no_snapshot_on_failure(tmp_path, write_tools):
     tools, manager = write_tools
     path = tmp_path / "sample.py"

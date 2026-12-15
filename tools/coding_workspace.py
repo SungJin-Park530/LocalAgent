@@ -530,8 +530,9 @@ def _adjust_indentation(new_block: str, old_indent: str, original_indent: str) -
 
 
 @tool
-def replace_in_file(file_path: str, old_block: str, new_block: str, reason: ToolReason = "") -> str:
-    """Replace one unique code block in a workspace text file with syntax validation."""
+def replace_in_file(file_path: str, old_block: str, new_block: str, reason: ToolReason = "",
+                    start_line: int | None = None, end_line: int | None = None) -> str:
+    """Replace one unique block; optional line bounds are approximate hints, not permission to change an ambiguous match."""
     root = get_active_workspace()
     path = resolve_safe_path(root, file_path)
     original = read_text_safe(root, path)
@@ -542,25 +543,45 @@ def replace_in_file(file_path: str, old_block: str, new_block: str, reason: Tool
     content = _normalized_lines(original.content)
     old_block = _normalized_lines(old_block)
     new_block = _normalized_lines(new_block)
+    if ((start_line is not None and start_line < 1) or (end_line is not None and end_line < 1)
+            or (start_line is not None and end_line is not None and end_line < start_line)):
+        return "오류: 줄 범위를 확인하세요."
+    wanted = old_block.splitlines()
+    while wanted and not wanted[0].strip():
+        wanted.pop(0)
+    while wanted and not wanted[-1].strip():
+        wanted.pop()
+    if not wanted:
+        return "빈 코드 블록은 치환할 수 없습니다. read_file_lines로 다시 확인하세요."
+    if old_block.splitlines() != wanted:
+        old_block = "\n".join(wanted)
     positions = _occurrences(content, old_block)
-    if len(positions) > 1:
-        return f"동일한 코드 블록이 {len(positions)}곳에서 발견되었습니다. 앞뒤 문맥 줄을 더 포함해서 호출하세요."
+    lines = content.splitlines(keepends=True)
+    total_starts = max(0, len(lines) - len(wanted) + 1)
+    lower = max(0, (start_line or 1) - 11)
+    upper = min(total_starts, (end_line or start_line or len(lines)) + 10)
+    nearby = range(min(lower, total_starts), max(min(lower, total_starts), upper))
+    remaining = list(range(0, min(lower, total_starts))) + list(range(max(min(lower, total_starts), upper), total_starts))
+    normalized_matches = [index for index in (*nearby, *remaining)
+                          if [line.strip() for line in lines[index:index + len(wanted)]]
+                          == [line.strip() for line in wanted]]
+    exact_lines = [content.count("\n", 0, position) for position in positions]
+    candidate_lines = sorted(set(exact_lines) | set(normalized_matches))
+    candidate_count = len(positions) + sum(index not in exact_lines for index in normalized_matches)
+    if candidate_count > 1:
+        hints = ", ".join(f"L{index + 1}" for index in candidate_lines[:20])
+        return f"일치 후보가 {candidate_count}곳입니다 ({hints}). read_file_lines로 정확한 구간과 앞뒤 문맥을 다시 확인하세요."
     if positions:
         start = positions[0]
         end = start + len(old_block)
     else:
-        lines = content.splitlines(keepends=True)
-        wanted = old_block.splitlines()
-        if not wanted:
-            return "코드 블록을 찾을 수 없습니다. read_file_lines로 다시 확인하세요."
         offsets = [0]
         for line in lines:
             offsets.append(offsets[-1] + len(line))
-        matches = [index for index in range(len(lines) - len(wanted) + 1)
-                   if [line.strip() for line in lines[index:index + len(wanted)]]
-                   == [line.strip() for line in wanted]]
+        matches = normalized_matches
         if len(matches) != 1:
-            return f"공백 보정 일치 결과가 {len(matches)}곳입니다. read_file_lines로 정확한 줄을 다시 확인하세요."
+            hint = f"요청 범위 L{start_line or 1}-L{end_line or len(lines)}" if start_line or end_line else "파일 전체"
+            return f"공백 보정 일치 결과가 {len(matches)}곳입니다 ({hint}, 후보 없음). read_file_lines로 정확한 줄을 다시 확인하세요."
         index = matches[0]
         start, end = offsets[index], offsets[index + len(wanted)]
         try:

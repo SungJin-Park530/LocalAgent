@@ -321,7 +321,9 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
             if body.approve_plan and (body.phase != "act" or not task.get("pending_plan")):
                 raise HTTPException(400, "Approval requires an existing plan and act phase")
             messages = messages_from_dict([item.get("message", item) for item in task["messages"]])
-            messages.append(HumanMessage(content=body.prompt))
+            messages.append(HumanMessage(content=body.prompt, additional_kwargs={
+                "coding_phase": body.phase, "approve_plan": body.approve_plan,
+            }))
             manager = coding_runtime.get_snapshot_manager(workspace_id, workspace["root_path"])
             event = cancellation_registry.register(key)
             try:

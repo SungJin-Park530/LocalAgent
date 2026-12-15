@@ -136,6 +136,42 @@ def test_approved_plan_executes_fallback_through_coding_pipeline(client, tmp_pat
     assert client.post(f"{prefix}/undo").json()["restored"] == ["approved.py"]
 
 
+def test_plan_read_is_carried_through_api_approval(client, tmp_path, monkeypatch, create_workspace, parse_events):
+    import coding_engine
+
+    root, workspace_id = create_workspace(client, tmp_path)
+    (root / "existing.txt").write_text("original", encoding="utf-8")
+    prefix = f"/api/coding/workspaces/{workspace_id}"
+    task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
+    path = f"{prefix}/tasks/{task_id}/run"
+
+    class Model:
+        def __init__(self):
+            self.inputs = []
+            self.responses = iter([
+                AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "existing.txt"}, "id": "read"}]),
+                AIMessage(content="plan"),
+                AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {
+                    "file_path": "existing.txt", "old_block": "original", "new_block": "changed"}, "id": "write"}]),
+                AIMessage(content="done"),
+            ])
+
+        def bind_tools(self, tools):
+            return self
+
+        def invoke(self, messages):
+            self.inputs.append(list(messages))
+            return next(self.responses)
+
+    model = Model()
+    monkeypatch.setattr(coding_engine, "_make_model", lambda profile: model)
+    assert parse_events(client.post(path, json={"prompt": "plan", "phase": "plan"}))[-1]["type"] == "final"
+    events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
+    assert events[1]["payload"]["ok"] is True
+    assert "1 | original" in model.inputs[2][0].content
+    assert (root / "existing.txt").read_text(encoding="utf-8") == "changed"
+
+
 def test_model_switch_skip_and_unload_failure_preserves_plan(client, tmp_path, monkeypatch, create_workspace, parse_events):
     _, workspace_id = create_workspace(client, tmp_path)
     prefix = f"/api/coding/workspaces/{workspace_id}"

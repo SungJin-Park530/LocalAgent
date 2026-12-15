@@ -32,10 +32,11 @@ ZERO_WRITE_REMINDER = (
 )
 ZERO_WRITE_WARNING = "[⚠️ 주의: 이번 실행에서 실제로 생성되거나 수정된 파일이 없습니다.]"
 REPLACE_FAILURE_HINT = (
-    "부분 수정에 연속 실패했습니다. read_file_lines로 확인한 전체 내용을 바탕으로 "
-    "create_or_overwrite_file을 사용해 파일 전체를 덮어쓰세요. "
+    "부분 수정에 연속 실패했습니다. read_file_lines로 파일 전체 내용을 확인하고, "
+    "전체 내용을 이미 확보한 경우에만 create_or_overwrite_file로 덮어쓰세요. "
     "기존 파일은 allow_overwrite=True로 호출하세요."
 )
+READ_BEFORE_MODIFY = "기존 파일을 수정하거나 덮어쓰기 전에 먼저 read_file_lines로 현재 파일 전체 내용을 확인하세요."
 
 
 class CodingState(TypedDict):
@@ -48,6 +49,7 @@ class CodingState(TypedDict):
     zero_write_retries: int
     failed_replace_path: str | None
     failed_replace_count: int
+    read_paths: list[str]
 
 
 def _restore_text_tool_calls(response: AIMessage, allowed_names: set[str]) -> AIMessage:
@@ -84,6 +86,40 @@ def _compact_coding_messages(messages: list[BaseMessage], recent_window: int = 6
             })
         compacted.append(message)
     return compacted
+
+
+def _current_flow_messages(messages: list[BaseMessage]) -> list[BaseMessage]:
+    markers = [(index, message) for index, message in enumerate(messages)
+               if isinstance(message, HumanMessage) and message.additional_kwargs.get("coding_phase") in ("plan", "act")]
+    if not markers:
+        return messages
+    index, current = markers[-1]
+    if current.additional_kwargs.get("coding_phase") == "act" and current.additional_kwargs.get("approve_plan"):
+        for earlier_index, earlier in reversed(markers[:-1]):
+            if earlier.additional_kwargs.get("coding_phase") == "plan":
+                index = earlier_index
+                break
+    return messages[index:]
+
+
+def _read_file_history(messages: list[BaseMessage], root: Path) -> dict[str, str]:
+    calls = {}
+    reads = {}
+    for message in _current_flow_messages(messages):
+        if isinstance(message, AIMessage):
+            for call in message.tool_calls:
+                if call["name"] == "read_file_lines" and isinstance(call["args"].get("file_path"), str):
+                    calls[call["id"]] = call["args"]["file_path"]
+        elif isinstance(message, ToolMessage) and message.tool_call_id in calls and message.status == "success":
+            if not isinstance(message.content, str) or not message.content.startswith("Showing lines "):
+                continue
+            try:
+                path = resolve_safe_path(root, calls.pop(message.tool_call_id))
+                if path.is_file():
+                    reads[str(path)] = message.content
+            except (OSError, ValueError, PermissionError, RuntimeError):
+                continue
+    return reads
 
 
 def _remove_blocked_plan_writes(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -175,6 +211,7 @@ def _run_graph_events(
 
     def agent_node(state: CodingState):
         sections = []
+        read_paths = set(state["read_paths"])
         for pinned in pinned_files or []:
             try:
                 path = resolve_safe_path(root, pinned)
@@ -183,8 +220,13 @@ def _run_graph_events(
                 content = tool_by_name["read_file_lines"].invoke({"file_path": pinned, "start_line": 1, "end_line": 200})
                 clipped = content[:20000] + ("\n... (고정 컨텍스트 글자 수 제한)" if len(content) > 20000 else "")
                 sections.append(f"{pinned}:\n{clipped}")
+                read_paths.add(str(path))
             except (OSError, UnicodeError, RuntimeError, ValueError, PermissionError) as error:
                 sections.append(f"{pinned}: 읽을 수 없음 ({error})")
+        if phase == "act":
+            for path, content in _read_file_history(state["messages"], root).items():
+                clipped = content[:20000] + ("\n... (읽기 결과가 잘렸습니다. 나머지를 다시 읽으세요)" if len(content) > 20000 else "")
+                sections.append(f"{Path(path).relative_to(root).as_posix()} (이전 읽기 결과, 변경 가능):\n{clipped}")
         system_prompt = prompt + ("\n\n[고정된 핵심 파일 컨텍스트]\n" + "\n\n".join(sections) if sections else "")
         model_messages = [SystemMessage(content=system_prompt), *_compact_coding_messages(state["messages"])]
         retries = state["zero_write_retries"]
@@ -198,7 +240,7 @@ def _run_graph_events(
             if retries == state["zero_write_retries"]:
                 model_messages.append(HumanMessage(content=ZERO_WRITE_REMINDER))
             retries += 1
-        return {"messages": [response], "tool_index": 0, "zero_write_retries": retries}
+        return {"messages": [response], "tool_index": 0, "zero_write_retries": retries, "read_paths": list(read_paths)}
 
     def tools_node(state: CodingState):
         failures = state["consecutive_failures"]
@@ -213,14 +255,22 @@ def _run_graph_events(
             except (OSError, ValueError, PermissionError, RuntimeError):
                 pass
         replace_count = 0
+        read_paths = set(state["read_paths"])
         if failures >= MAX_FAILURES:
             result, failed = "[Error] 연속 실패로 도구 실행이 중단되었습니다.", True
         else:
             try:
                 if name not in tool_by_name:
                     raise PermissionError(f"현재 단계에서 허용되지 않은 도구: {name}")
+                file_path = call["args"].get("file_path")
+                if name in WRITE_TOOL_NAMES and isinstance(file_path, str):
+                    target = resolve_safe_path(root, file_path)
+                    if target.is_file() and str(target) not in read_paths:
+                        raise PermissionError(READ_BEFORE_MODIFY)
                 result = str(tool_by_name[name].invoke(call["args"]))
                 failed = _failed_tool_result(name, result)
+                if name == "read_file_lines" and not failed and result.startswith("Showing lines ") and isinstance(file_path, str):
+                    read_paths.add(str(resolve_safe_path(root, file_path)))
             except Exception as error:
                 result, failed = f"[Error] {type(error).__name__}: {error}", True
             if failed and replace_path:
@@ -235,7 +285,8 @@ def _run_graph_events(
         )
         return {"messages": [output], "consecutive_failures": failures, "failure_details": details,
             "tool_index": state["tool_index"] + 1, "has_written": has_written,
-            "failed_replace_path": replace_path if replace_count else None, "failed_replace_count": replace_count}
+            "failed_replace_path": replace_path if replace_count else None, "failed_replace_count": replace_count,
+            "read_paths": list(read_paths)}
 
     def after_tool(state: CodingState):
         assistant = next(message for message in reversed(state["messages"]) if isinstance(message, AIMessage))
@@ -267,7 +318,8 @@ def _run_graph_events(
             {"messages": _remove_blocked_plan_writes(messages) if phase == "act" else list(messages),
              "consecutive_failures": 0, "failure_details": [], "stopped": False,
              "tool_index": 0, "has_written": False, "zero_write_retries": 0,
-             "failed_replace_path": None, "failed_replace_count": 0},
+             "failed_replace_path": None, "failed_replace_count": 0,
+             "read_paths": list(_read_file_history(messages, root))},
             config={"recursion_limit": 40}, stream_mode="updates",
         ):
             for node, values in update.items():

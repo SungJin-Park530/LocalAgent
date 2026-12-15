@@ -105,16 +105,17 @@ def test_text_retries_are_bounded_and_do_not_accumulate_responses(tmp_path):
 
 def test_repeated_replace_failure_guides_overwrite_and_recovers(tmp_path):
     (tmp_path / "sample.txt").write_text("original\n", encoding="utf-8")
-    calls = [
+    calls = [{"name": "read_file_lines", "args": {"file_path": "sample.txt"}, "id": "read"}]
+    calls.extend([
         {"name": "replace_in_file", "args": {"file_path": path, "old_block": "missing", "new_block": "new"}, "id": str(index)}
         for index, path in enumerate(["sample.txt", "./sample.txt"])
-    ]
+    ])
     calls.append({"name": "create_or_overwrite_file", "args": {
         "file_path": "sample.txt", "content": "rewritten\n", "allow_overwrite": True,
     }, "id": "overwrite"})
     model = FakeModel([*(AIMessage(content="", tool_calls=[call]) for call in calls), AIMessage(content="done")])
     events = list(run_coding_agent([HumanMessage(content="write")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
-    results = [event["message"] for event in events if isinstance(event.get("message"), ToolMessage)]
+    results = [event["message"] for event in events if isinstance(event.get("message"), ToolMessage)][1:]
     assert "부분 수정에 연속 실패했습니다" not in results[0].content
     assert "부분 수정에 연속 실패했습니다" in results[1].content
     assert "allow_overwrite=True" in results[1].content

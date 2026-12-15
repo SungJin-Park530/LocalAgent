@@ -12,6 +12,7 @@ def test_warmup_uses_resolved_ollama_model(monkeypatch):
     warmup_coding_model("ollama:example:latest")
     assert calls == [{"model": "example:latest", "prompt": "", "stream": False}]
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+import pytest
 
 from coding_engine import _compact_coding_messages, run_coding_agent, stream_coding_agent
 from tools.coding_workspace import WorkspaceSnapshotManager, verify_modified_files
@@ -30,6 +31,102 @@ class FakeModel:
     def invoke(self, messages):
         self.inputs.append(messages)
         return next(self.responses)
+
+
+def test_unread_existing_file_write_is_blocked(tmp_path):
+    path = tmp_path / "existing.txt"
+    path.write_text("original", encoding="utf-8")
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "create_or_overwrite_file", "args": {
+            "file_path": "existing.txt", "content": "changed", "allow_overwrite": True,
+        }, "id": "write"}]),
+        AIMessage(content="stop"), AIMessage(content="stop"), AIMessage(content="stop"),
+    ])
+    events = list(run_coding_agent([HumanMessage(content="수정")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    result = next(event["message"] for event in events if isinstance(event.get("message"), ToolMessage))
+    assert result.status == "error"
+    assert "기존 파일을 수정하거나 덮어쓰기 전에 먼저 read_file_lines로 현재 파일 전체 내용을 확인하세요." in result.content
+    assert path.read_text(encoding="utf-8") == "original"
+
+
+@pytest.mark.parametrize("name,args", [
+    ("replace_in_file", {"old_block": "original", "new_block": "changed"}),
+    ("create_or_overwrite_file", {"content": "changed", "allow_overwrite": True}),
+])
+def test_existing_file_requires_read_and_succeeds_after_read(tmp_path, name, args):
+    path = tmp_path / "existing.txt"
+    path.write_text("original", encoding="utf-8")
+    def call(tool, arguments, call_id):
+        return AIMessage(content="", tool_calls=[{"name": tool, "args": arguments, "id": call_id}])
+    model = FakeModel([
+        call(name, {"file_path": "existing.txt", **args}, "blocked"),
+        call("read_file_lines", {"file_path": "existing.txt"}, "read"),
+        call(name, {"file_path": "existing.txt", **args}, "write"),
+        AIMessage(content="done"),
+    ])
+    events = list(run_coding_agent([HumanMessage(content="수정")], tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    results = [event["message"] for event in events if isinstance(event.get("message"), ToolMessage)]
+    assert [result.status for result in results] == ["error", "success", "success"]
+    assert "기존 파일을 수정하거나 덮어쓰기 전에 먼저 read_file_lines" in results[0].content
+    assert path.read_text(encoding="utf-8") == "changed"
+
+
+def test_plan_read_context_is_carried_to_act_after_compaction(tmp_path):
+    path = tmp_path / "existing.txt"
+    path.write_text("original " + "x" * 600, encoding="utf-8")
+    manager = WorkspaceSnapshotManager(tmp_path)
+    plan = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "existing.txt"}, "id": "read"}]),
+        AIMessage(content="plan"),
+    ])
+    history = [HumanMessage(content="plan")]
+    history.extend(event["message"] for event in run_coding_agent(history, tmp_path, "plan", manager, model=plan) if event["type"] == "message")
+    history.extend(HumanMessage(content=f"additional {index}") for index in range(7))
+    act = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {
+            "file_path": "existing.txt", "old_block": "original", "new_block": "updated"}, "id": "write"}]),
+        AIMessage(content="done"),
+    ])
+    events = list(run_coding_agent(history, tmp_path, "act", manager, model=act))
+    assert "original " + "x" * 600 in act.inputs[0][0].content
+    assert next(event["message"] for event in events if isinstance(event.get("message"), ToolMessage)).status == "success"
+    assert path.read_text(encoding="utf-8").startswith("updated ")
+
+
+def test_previous_run_read_does_not_authorize_new_act(tmp_path):
+    path = tmp_path / "existing.txt"
+    path.write_text("original", encoding="utf-8")
+    history = [
+        HumanMessage(content="old plan", additional_kwargs={"coding_phase": "plan"}),
+        AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "existing.txt"}, "id": "old"}]),
+        ToolMessage(content="Showing lines 1-1 of 1\n1 | original", name="read_file_lines", tool_call_id="old"),
+        HumanMessage(content="new act", additional_kwargs={"coding_phase": "act", "approve_plan": False}),
+    ]
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {
+            "file_path": "existing.txt", "old_block": "original", "new_block": "updated"}, "id": "write"}]),
+        AIMessage(content="stop"), AIMessage(content="stop"), AIMessage(content="stop"),
+    ])
+    events = list(run_coding_agent(history, tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert next(event["message"] for event in events if isinstance(event.get("message"), ToolMessage)).status == "error"
+    assert path.read_text(encoding="utf-8") == "original"
+    assert "(이전 읽기 결과, 변경 가능)" not in model.inputs[0][0].content
+
+
+def test_failed_read_does_not_authorize_write(tmp_path):
+    path = tmp_path / "existing.txt"
+    path.write_text("original", encoding="utf-8")
+    history = [HumanMessage(content="plan"),
+        AIMessage(content="", tool_calls=[{"name": "read_file_lines", "args": {"file_path": "existing.txt"}, "id": "read"}]),
+        ToolMessage(content="[Error] failed", status="error", name="read_file_lines", tool_call_id="read")]
+    model = FakeModel([
+        AIMessage(content="", tool_calls=[{"name": "replace_in_file", "args": {
+            "file_path": "existing.txt", "old_block": "original", "new_block": "changed"}, "id": "write"}]),
+        AIMessage(content="stop"), AIMessage(content="stop"), AIMessage(content="stop"),
+    ])
+    events = list(run_coding_agent(history, tmp_path, "act", WorkspaceSnapshotManager(tmp_path), model=model))
+    assert next(event["message"] for event in events if isinstance(event.get("message"), ToolMessage)).status == "error"
+    assert path.read_text(encoding="utf-8") == "original"
 
 
 def test_stream_reports_tool_events_and_final(tmp_path):
