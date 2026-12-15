@@ -47,3 +47,22 @@ def test_unload_ollama_models_skips_when_already_empty(monkeypatch):
 
     monkeypatch.setattr(vram.ollama, "Client", Client)
     assert vram.unload_ollama_models() == {"success": True, "status": "already_empty", "models": []}
+
+
+def test_unload_selected_model_only_when_loaded(monkeypatch):
+    calls = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def ps(self):
+            return {"models": [{"name": "planner:latest"}, {"name": "coder:latest"}]}
+
+        def generate(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(vram.ollama, "Client", Client)
+    assert vram.unload_ollama_model("planner") is True
+    assert vram.unload_ollama_model("missing") is False
+    assert calls == [{"model": "planner:latest", "prompt": "", "keep_alive": 0}]

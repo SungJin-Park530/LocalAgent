@@ -1,4 +1,5 @@
 import ast
+import logging
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -12,12 +13,13 @@ from pydantic import BaseModel, Field
 import coding_manager
 from backend.runtime import cancellation_registry, coding_runtime, coding_state_lock
 from backend.sse import format_sse_event
-from backend.vram import yield_comfy_vram
-from coding_engine import resolve_model_profile, stream_coding_agent, warmup_coding_model
+from backend.vram import ollama_model_identity, unload_ollama_model, yield_comfy_vram
+from coding_engine import resolve_model_profile, stream_coding_agent
 from tools.coding_workspace import ASSET_EXTENSIONS, is_binary_or_asset, list_project_tree, read_text_safe, resolve_safe_path, write_text_safe
 
 
 router = APIRouter(prefix="/api/coding", tags=["coding"])
+logger = logging.getLogger("uvicorn.error")
 
 
 class WorkspaceCreate(BaseModel):
@@ -350,7 +352,10 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
         try:
             model_config = workspace["coding_model_config"]
             plan_model = task.get("pending_plan_model") or model_config["plan_model"]
-            if body.approve_plan and task.get("workflow_mode") == "plan_act" and plan_model != model:
+            plan_name = resolve_model_profile(plan_model)["name"]
+            act_name = resolve_model_profile(model)["name"]
+            if (body.approve_plan and task.get("workflow_mode") == "plan_act"
+                    and ollama_model_identity(plan_name) != ollama_model_identity(act_name)):
                 label = f"모델 변경중... ({plan_model} -> {model})"
                 switch = {"step": 0, "tool": label, "detail": "", "ok": None, "summary": ""}
                 steps.append(switch)
@@ -359,7 +364,7 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
                     yield format_sse_event("cancelled", {"task_id": task_id})
                     return
                 try:
-                    warmup_coding_model(model)
+                    unload_ollama_model(plan_name)
                 except Exception as error:
                     switch.update(ok=False, summary=str(error))
                     yield format_sse_event("tool_end", {"step": 0, "tool": label, "ok": False, "summary": str(error)})
@@ -367,8 +372,9 @@ def run_task(workspace_id: str, task_id: str, body: RunRequest):
                 if event.is_set():
                     yield format_sse_event("cancelled", {"task_id": task_id})
                     return
-                switch.update(ok=True, summary="모델 준비 완료")
-                yield format_sse_event("tool_end", {"step": 0, "tool": label, "ok": True, "summary": "모델 준비 완료"})
+                logger.info("[VRAM/LLM] switch: %s -> %s", plan_name, act_name)
+                switch.update(ok=True, summary="기존 모델 해제 후 실행 시작")
+                yield format_sse_event("tool_end", {"step": 0, "tool": label, "ok": True, "summary": switch["summary"]})
             pending_plan = None
             iterator = iter(stream_coding_agent(messages, workspace["root_path"], body.phase, manager,
                                                model, pinned_files=task.get("pinned_files", [])))

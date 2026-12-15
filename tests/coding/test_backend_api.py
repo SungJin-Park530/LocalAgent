@@ -1,4 +1,5 @@
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -62,7 +63,7 @@ def test_coding_sse_serializes_messages_and_persists_plan(client, tmp_path, monk
     assert task["messages"][-1]["steps_log"][0]["ok"] is True
 
 
-def test_model_config_and_plan_act_switch(client, tmp_path, monkeypatch, create_workspace, parse_events):
+def test_model_config_and_plan_act_switch(client, tmp_path, monkeypatch, create_workspace, parse_events, caplog):
     root, workspace_id = create_workspace(client, tmp_path)
     prefix = f"/api/coding/workspaces/{workspace_id}"
     task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
@@ -78,16 +79,20 @@ def test_model_config_and_plan_act_switch(client, tmp_path, monkeypatch, create_
         yield {"type": "final", "content": message.content, "steps_log": [], "stopped": False, "message": message}
 
     monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
-    monkeypatch.setattr(coding, "warmup_coding_model", lambda model: calls.append(("warmup", model)))
+    monkeypatch.setattr(coding, "unload_ollama_model", lambda model: calls.append(("unload", model)))
     path = f"{prefix}/tasks/{task_id}/run"
     assert parse_events(client.post(path, json={"prompt": "plan", "phase": "plan"}))[-1]["type"] == "final"
-    events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
     assert [event["type"] for event in events] == ["tool_start", "tool_end", "final"]
     assert events[0]["payload"]["step"] == 0
     assert "gemma4:12b -> ollama:custom" in events[0]["payload"]["tool"]
     assert events[1]["payload"]["ok"] is True
     assert events[-1]["payload"]["steps_log"][0]["ok"] is True
-    assert calls == [("plan", "gemma4:12b"), ("warmup", "ollama:custom"), ("act", "ollama:custom")]
+    assert calls == [("plan", "gemma4:12b"), ("unload", "gemma4:12b"), ("act", "ollama:custom")]
+    assert [record.getMessage() for record in caplog.records if "[VRAM/LLM] switch:" in record.getMessage()] == [
+        "[VRAM/LLM] switch: gemma4:12b -> custom"
+    ]
     assert client.delete(prefix).status_code == 200
     assert client.get('/api/coding/state').json()['workspaces'][workspace_id]['connected'] is False
     assert client.post('/api/coding/workspaces', json={'root_path': str(root)}).json()['id'] == workspace_id
@@ -131,7 +136,7 @@ def test_approved_plan_executes_fallback_through_coding_pipeline(client, tmp_pat
     assert client.post(f"{prefix}/undo").json()["restored"] == ["approved.py"]
 
 
-def test_model_switch_skip_and_warmup_failure_preserves_plan(client, tmp_path, monkeypatch, create_workspace, parse_events):
+def test_model_switch_skip_and_unload_failure_preserves_plan(client, tmp_path, monkeypatch, create_workspace, parse_events):
     _, workspace_id = create_workspace(client, tmp_path)
     prefix = f"/api/coding/workspaces/{workspace_id}"
     task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
@@ -144,7 +149,7 @@ def test_model_switch_skip_and_warmup_failure_preserves_plan(client, tmp_path, m
         yield {"type": "final", "content": response.content, "steps_log": [], "stopped": False, "message": response}
 
     monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
-    monkeypatch.setattr(coding, "warmup_coding_model", lambda model: pytest.fail("unexpected warmup"))
+    monkeypatch.setattr(coding, "unload_ollama_model", lambda model: pytest.fail("unexpected unload"))
     client.post(path, json={"prompt": "plan", "phase": "plan"})
     events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
     assert [event["type"] for event in events] == ["final"]
@@ -154,16 +159,39 @@ def test_model_switch_skip_and_warmup_failure_preserves_plan(client, tmp_path, m
     assert [event["type"] for event in events] == ["final"]
     client.post(path, json={"prompt": "plan again", "phase": "plan"})
 
-    def fail_warmup(model):
+    def fail_unload(model):
         raise RuntimeError("model unavailable")
 
-    monkeypatch.setattr(coding, "warmup_coding_model", fail_warmup)
+    monkeypatch.setattr(coding, "unload_ollama_model", fail_unload)
     events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
     assert [event["type"] for event in events] == ["tool_start", "tool_end", "error"]
     assert events[1]["payload"]["ok"] is False
     task = client.get("/api/coding/state").json()["workspaces"][workspace_id]["tasks"][task_id]
     assert task["pending_plan"] == "plan"
     assert calls == [("plan", "gemma4:12b"), ("act", "gemma4:12b"), ("act", "ollama:custom"), ("plan", "gemma4:12b")]
+
+
+def test_same_model_alias_skips_unload_and_switch_log(client, tmp_path, monkeypatch, create_workspace, parse_events, caplog):
+    _, workspace_id = create_workspace(client, tmp_path)
+    prefix = f"/api/coding/workspaces/{workspace_id}"
+    task_id = client.post(f"{prefix}/tasks", json={}).json()["id"]
+    assert client.patch(f"{prefix}/model-config", json={"plan_model": "gemma4:12b", "act_model": "ollama:gemma4:12b"}).status_code == 200
+    calls = []
+
+    def fake_agent(messages, root_path, phase, manager, model, **kwargs):
+        calls.append((phase, model))
+        message = AIMessage(content="plan" if phase == "plan" else "done")
+        yield {"type": "final", "content": message.content, "steps_log": [], "stopped": False, "message": message}
+
+    monkeypatch.setattr(coding, "stream_coding_agent", fake_agent)
+    monkeypatch.setattr(coding, "unload_ollama_model", lambda model: pytest.fail("same model must remain loaded"))
+    path = f"{prefix}/tasks/{task_id}/run"
+    assert parse_events(client.post(path, json={"prompt": "plan", "phase": "plan"}))[-1]["type"] == "final"
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        events = parse_events(client.post(path, json={"prompt": "approve", "phase": "act", "approve_plan": True}))
+    assert [event["type"] for event in events] == ["final"]
+    assert calls == [("plan", "gemma4:12b"), ("act", "ollama:gemma4:12b")]
+    assert not any("[VRAM/LLM] switch:" in record.getMessage() for record in caplog.records)
 
 
 def test_coding_cancel_closes_pending_tools_and_releases_runtime(client, tmp_path, monkeypatch, create_workspace, parse_events):

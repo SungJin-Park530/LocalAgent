@@ -36,6 +36,26 @@ def unload_ollama_models() -> dict:
         return {"success": False, "status": "unavailable", "detail": str(error)}
 
 
+def ollama_model_identity(model_name: str) -> str:
+    normalized = model_name.lower()
+    return normalized if ":" in normalized.rsplit("/", 1)[-1] else f"{normalized}:latest"
+
+
+def unload_ollama_model(model_name: str) -> bool:
+    client = ollama.Client(timeout=2.0)
+    response = client.ps()
+    models = response.get("models", []) if isinstance(response, dict) else getattr(response, "models", [])
+    normalized = ollama_model_identity(model_name)
+    for model in models:
+        name = model.get("name") if isinstance(model, dict) else getattr(model, "name", None)
+        if not isinstance(name, str) or not name:
+            continue
+        if ollama_model_identity(name) == normalized:
+            client.generate(model=name, prompt="", keep_alive=0)
+            return True
+    return False
+
+
 def yield_comfy_vram() -> dict:
     from backend.routers import image
 

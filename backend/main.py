@@ -1,9 +1,11 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.access_log import configure_access_log
 from backend.routers import chat, coding, image, image_generation, image_lora, system
 
 
+configure_access_log()
 app = FastAPI(title="Local Agent API")
 app.add_middleware(
     CORSMiddleware,
