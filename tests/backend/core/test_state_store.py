@@ -65,6 +65,22 @@ def test_normalized_columns_expose_application_values(tmp_path):
         assert connection.execute("SELECT role, content FROM coding_messages WHERE task_id='task'").fetchone() == ("user", "Question")
 
 
+def test_feedback_columns_migrate_existing_database(tmp_path):
+    store = StateStore(tmp_path / "app_state.db")
+    store.save_chat({"rooms": {"room": {"messages": [{"role": "assistant", "content": "saved"}]}}})
+    store.save_coding({"version": 1, "workspaces": {"w": {"tasks": {"t": {"messages": [{"role": "assistant", "content": "code"}]}}}}})
+    with sqlite3.connect(store.db_path) as connection:
+        for table in ("chat_messages", "coding_messages"):
+            connection.execute(f"ALTER TABLE {table} DROP COLUMN feedback")
+    upgraded = StateStore(store.db_path)
+    for domain, state in (("chat", upgraded.load_chat()), ("coding", upgraded.load_coding())):
+        upgraded.add_message_info(state, domain)
+        messages = state["rooms"]["room"]["messages"] if domain == "chat" else state["workspaces"]["w"]["tasks"]["t"]["messages"]
+        assert messages[0]["id"].startswith(f"{domain}-")
+        assert messages[0]["feedback"] is None
+    StateStore(store.db_path)
+
+
 def test_migration_is_atomic_once_only_and_preserves_sources(tmp_path):
     chat = {"active_room_id": "r", "rooms": {"r": {"thread_id": "thread", "context": {"x": 1}, "messages": [{"blocks": [1], "tool_approval": {"id": "a"}, "old": True}]}}}
     coding = {"version": 1, "active_workspace_id": "w", "workspaces": {"w": {"tasks": {"t": {"pending_plan": "plan", "messages": [{"steps_log": [1], "diff": "patch"}]}}}}}
@@ -137,10 +153,10 @@ def test_schema_columns_keys_and_constraints(tmp_path):
     store = StateStore(tmp_path / "app_state.db")
     expected = {
         "chat_rooms": {"room_id", "name", "model", "persona", "custom_prompt", "selected_tools_json", "created_at", "updated_at", "position", "extra_json"},
-        "chat_messages": {"id", "room_id", "msg_index", "role", "content", "metadata_json", "created_at"},
+        "chat_messages": {"id", "room_id", "msg_index", "role", "content", "metadata_json", "created_at", "feedback"},
         "coding_workspaces": {"workspace_id", "project_name", "root_path", "connected", "active_task_id", "coding_model_config_json", "created_at", "updated_at", "position", "extra_json"},
         "coding_tasks": {"task_id", "workspace_id", "title", "created_at", "updated_at", "position", "extra_json"},
-        "coding_messages": {"id", "task_id", "msg_index", "role", "content", "steps_json", "created_at", "metadata_json"},
+        "coding_messages": {"id", "task_id", "msg_index", "role", "content", "steps_json", "created_at", "metadata_json", "feedback"},
     }
     primary_keys = {"chat_rooms": "room_id", "chat_messages": "id", "coding_workspaces": "workspace_id", "coding_tasks": "task_id", "coding_messages": "id"}
     foreign_keys = {"chat_messages": ("chat_rooms", "room_id", "room_id"), "coding_tasks": ("coding_workspaces", "workspace_id", "workspace_id"), "coding_messages": ("coding_tasks", "task_id", "task_id")}

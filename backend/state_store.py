@@ -45,10 +45,10 @@ class StateStore:
         statements = [
             "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS chat_rooms (room_id TEXT PRIMARY KEY, name TEXT, model TEXT, persona TEXT, custom_prompt TEXT, selected_tools_json TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL REFERENCES chat_rooms(room_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, metadata_json TEXT NOT NULL, created_at TEXT, UNIQUE (room_id, msg_index))",
+            "CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL REFERENCES chat_rooms(room_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, metadata_json TEXT NOT NULL, created_at TEXT, feedback INTEGER DEFAULT NULL, UNIQUE (room_id, msg_index))",
             "CREATE TABLE IF NOT EXISTS coding_workspaces (workspace_id TEXT PRIMARY KEY, project_name TEXT, root_path TEXT, connected INTEGER, active_task_id TEXT, coding_model_config_json TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS coding_tasks (task_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES coding_workspaces(workspace_id) ON DELETE CASCADE, title TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS coding_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES coding_tasks(task_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, steps_json TEXT, created_at TEXT, metadata_json TEXT NOT NULL, UNIQUE (task_id, msg_index))",
+            "CREATE TABLE IF NOT EXISTS coding_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES coding_tasks(task_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, steps_json TEXT, created_at TEXT, metadata_json TEXT NOT NULL, feedback INTEGER DEFAULT NULL, UNIQUE (task_id, msg_index))",
             "CREATE TABLE IF NOT EXISTS image_settings (id INTEGER PRIMARY KEY CHECK (id = 1), comfyui_url TEXT NOT NULL DEFAULT 'http://127.0.0.1:8188', comfyui_root_path TEXT NOT NULL DEFAULT '', train_python_path TEXT NOT NULL DEFAULT '', prompt_llm_model TEXT NOT NULL DEFAULT '', tagger_model TEXT NOT NULL DEFAULT '', ui_mode TEXT NOT NULL DEFAULT 'easy' CHECK (ui_mode IN ('easy', 'advanced')), default_gen_preset TEXT NOT NULL DEFAULT 'balanced', default_train_preset TEXT NOT NULL DEFAULT 'standard', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS image_generations (id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL CHECK (mode IN ('txt2img', 'img2img')), prompt TEXT NOT NULL, negative_prompt TEXT NOT NULL DEFAULT '', base_model TEXT NOT NULL DEFAULT '', loras_json TEXT NOT NULL DEFAULT '[]', width INTEGER NOT NULL, height INTEGER NOT NULL, steps INTEGER NOT NULL, cfg REAL NOT NULL, seed INTEGER NOT NULL, image_path TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS trained_loras (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, file_path TEXT NOT NULL, trigger_word TEXT NOT NULL DEFAULT '', base_model TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
@@ -177,6 +177,10 @@ class StateStore:
             connection.execute("ALTER TABLE image_settings ADD COLUMN tagger_model TEXT NOT NULL DEFAULT ''")
         columns = {row[1] for row in connection.execute("PRAGMA table_info(chat_rooms)")}
         if "payload" not in columns:
+            for table in ("chat_messages", "coding_messages"):
+                message_columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+                if message_columns and "feedback" not in message_columns:
+                    connection.execute(f"ALTER TABLE {table} ADD COLUMN feedback INTEGER DEFAULT NULL")
             return
         chat = self._metadata(connection, "chat_state", {})
         chat["rooms"] = {}
@@ -231,6 +235,28 @@ class StateStore:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
                 self._save_coding(connection, state)
+
+    def add_message_info(self, state, domain):
+        table, scope = ("chat_messages", "room_id") if domain == "chat" else ("coding_messages", "task_id")
+        with self._connect() as connection:
+            rows = connection.execute(f"SELECT {scope}, msg_index, id, feedback FROM {table}").fetchall()
+        if domain == "chat":
+            containers = state.get("rooms", {})
+        else:
+            containers = {task_id: task for workspace in state.get("workspaces", {}).values() for task_id, task in workspace.get("tasks", {}).items()}
+        for scope_id, index, message_id, feedback in rows:
+            messages = containers.get(scope_id, {}).get("messages", [])
+            if index < len(messages) and isinstance(messages[index], dict):
+                messages[index]["id"] = f"{domain}-{message_id}"
+                messages[index]["feedback"] = feedback
+        return state
+
+    def update_message_feedback(self, domain, message_id, feedback):
+        table = {"chat": "chat_messages", "coding": "coding_messages"}[domain]
+        with self._connect() as connection:
+            with connection:
+                cursor = connection.execute(f"UPDATE {table} SET feedback=? WHERE id=?", (feedback, message_id))
+                return cursor.rowcount == 1
 
     @staticmethod
     def _metadata(connection, key, default):

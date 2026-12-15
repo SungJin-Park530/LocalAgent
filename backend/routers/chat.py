@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 import room_manager
 from backend.runtime import cancellation_registry, room_state_lock
 from backend.sse import format_sse_event
+from backend.state_store import StateStore
 from backend.vram import yield_comfy_vram
 from config.settings import DEFAULT_PROFILE, MODEL_PROFILES
 from engine import delete_room_checkpoint, run_agent_engine
@@ -78,13 +79,14 @@ def room_options():
 @router.get("/rooms")
 def list_rooms():
     with room_state_lock:
-        return room_manager.load_room_state()
+        return StateStore(room_manager.ROOM_STATE_PATH).add_message_info(room_manager.load_room_state(), "chat")
 
 
 @router.get("/rooms/{room_id}")
 def get_room(room_id: str):
     with room_state_lock:
-        return _room(room_manager.load_room_state(), room_id)
+        state = StateStore(room_manager.ROOM_STATE_PATH).add_message_info(room_manager.load_room_state(), "chat")
+        return _room(state, room_id)
 
 
 @router.post("/rooms", status_code=201)

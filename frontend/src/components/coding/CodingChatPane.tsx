@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { Check, CheckCircle2, ChevronDown, CircleStop, FileCode2, LoaderCircle, Menu, PanelRight, Send, Settings2, XCircle } from 'lucide-react'
 import type { CodingFinal } from '../../hooks/useCodingAgentStream'
-import type { CodingStep, CodingTask, JsonValue, WorkflowMode } from '../../types'
+import type { CodingStep, CodingTask, JsonValue, MessageFeedback, WorkflowMode } from '../../types'
 import { ArcReactor } from '../layout/NavigationRail'
 import { MarkdownRenderer } from '../common/MarkdownRenderer'
 import { ScrollToBottomButton } from '../common/ScrollToBottomButton'
+import { MessageActionBar } from '../chat/MessageActionBar'
 
 export interface CodingChatPaneProps {
   task: CodingTask | undefined
@@ -23,6 +24,7 @@ export interface CodingChatPaneProps {
   onOpenSidebar: () => void
   sidebarOpen?: boolean
   onOpenViewer: () => void
+  onFeedbackChange?: (messageId: string, feedback: MessageFeedback) => void
   viewerOpen: boolean
 }
 
@@ -74,7 +76,7 @@ function messageText(content: JsonValue): string {
   }).join('\n')
 }
 
-function MessageBubble({ role, content, steps }: { role: 'user' | 'assistant'; content: string; steps?: CodingStep[] }) {
+function MessageBubble({ role, content, steps, messageId, feedback, disabled, onFeedbackChange }: { role: 'user' | 'assistant'; content: string; steps?: CodingStep[]; messageId?: string; feedback?: MessageFeedback; disabled?: boolean; onFeedbackChange?: (next: MessageFeedback) => void }) {
   const isUser = role === 'user'
   if (!content && (!Array.isArray(steps) || steps.length === 0)) return null
   return <div className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -83,11 +85,12 @@ function MessageBubble({ role, content, steps }: { role: 'user' | 'assistant'; c
       <div className={`text-[11px] font-semibold ${isUser ? 'text-right text-slate-400' : 'text-slate-700'}`}>{isUser ? '나' : 'J.A.R.V.I.S.'}</div>
       {content && <div className={`break-words rounded-md border px-4 py-3 text-sm leading-6 ${isUser ? 'border-sky-200 bg-sky-50 text-slate-900' : 'border-line bg-white text-slate-800'}`}>{isUser ? <div className="whitespace-pre-wrap">{content}</div> : <MarkdownRenderer content={content} />}</div>}
       {steps && <StepTimelineCard steps={steps} />}
+      {!isUser && <MessageActionBar messageId={messageId ?? ''} role="assistant" content={content} feedback={feedback ?? null} onFeedbackChange={onFeedbackChange} disabled={disabled} />}
     </div>
   </div>
 }
 
-export function CodingChatPane({ task, workspaceId, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenModelModal, onOpenSidebar, onOpenViewer, viewerOpen, sidebarOpen = false }: CodingChatPaneProps) {
+export function CodingChatPane({ task, workspaceId, isRunning, stepsLog, livePrompt, finalResponse, openFile, busy, onRun, onCancel, onWorkflowChange, onOpenModelModal, onOpenSidebar, onOpenViewer, onFeedbackChange, viewerOpen, sidebarOpen = false }: CodingChatPaneProps) {
   const [draft, setDraft] = useState('')
   const [modeOpen, setModeOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement>(null)
@@ -143,6 +146,8 @@ export function CodingChatPane({ task, workspaceId, isRunning, stepsLog, livePro
 
   const messages = Array.isArray(task?.messages) ? task.messages.filter(message => message.role === 'user' || message.role === 'assistant') : []
   const hasLive = Boolean(livePrompt || stepsLog.length || finalResponse || isRunning)
+  const pendingPlan = task?.pending_plan?.trim()
+  const planInMessages = pendingPlan && (messages.some(message => message.role === 'assistant' && messageText(message.content).trim() === pendingPlan) || finalResponse?.content.trim() === pendingPlan)
 
   return <section data-ui="coding-chat-pane" aria-label="코딩 대화" className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-line bg-white px-3 sm:px-5">
@@ -158,23 +163,27 @@ export function CodingChatPane({ task, workspaceId, isRunning, stepsLog, livePro
     {!task ? <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><p className="text-sm">워크스페이스와 작업을 선택해 주세요.</p><button type="button" onClick={onOpenSidebar} title="작업 목록 열기" className="rounded-md border border-line bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 lg:hidden">작업 목록 열기</button></div> : <>
       <div ref={messagesContainer} data-ui="coding-message-stream" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" aria-live="polite">
         <div ref={messagesContent} className="mx-auto max-w-4xl space-y-6">
-          {messages.length === 0 && !hasLive && <div className="py-16 text-center text-sm text-slate-400">새 작업을 시작해 보세요.</div>}
-          {messages.map((message, index) => message.role === 'user' || message.role === 'assistant' ? <MessageBubble key={index} role={message.role} content={messageText(message.content)} steps={message.steps_log} /> : null)}
+          {messages.length === 0 && !hasLive && !pendingPlan && <div className="py-16 text-center text-sm text-slate-400">새 작업을 시작해 보세요.</div>}
+          {messages.map((message, index) => message.role === 'user' || message.role === 'assistant' ? <MessageBubble key={message.id ?? index} role={message.role} content={messageText(message.content)} steps={message.steps_log} messageId={message.id} feedback={message.feedback} disabled={blocked} onFeedbackChange={message.id && onFeedbackChange ? next => onFeedbackChange(message.id!, next) : undefined} /> : null)}
           {livePrompt && <MessageBubble role="user" content={livePrompt} />}
           {(isRunning || stepsLog.length > 0 || finalResponse) && <div className="flex gap-3">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-arc"><ArcReactor className="h-5 w-5" /></div>
             <div className="min-w-0 w-full max-w-3xl space-y-2"><div className="text-[11px] font-semibold text-slate-700">J.A.R.V.I.S.</div>
-              <StepTimelineCard steps={stepsLog} isRunning={isRunning && !finalResponse} stopped={finalResponse?.stopped} />
               {isRunning && !finalResponse && stepsLog.length === 0 && <div className="flex items-center gap-2 text-sm text-slate-500"><LoaderCircle size={16} className="animate-spin text-arc" />실행 중</div>}
               {finalResponse && <div className="space-y-2 rounded-md border border-line bg-white px-4 py-3 text-sm leading-6 text-slate-800">{finalResponse.stopped && <div className="font-medium text-amber-700">실행 중단됨</div>}<MarkdownRenderer content={finalResponse.content} />{finalResponse.verification && <div className="whitespace-pre-wrap break-words border-t border-line pt-2 text-xs text-slate-600">{finalResponse.verification}</div>}</div>}
+              <StepTimelineCard steps={stepsLog} isRunning={isRunning && !finalResponse} stopped={finalResponse?.stopped} />
+              {finalResponse && <MessageActionBar messageId="" role="assistant" content={finalResponse.content} feedback={null} disabled />}
             </div>
           </div>}
-          {task.pending_plan && <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3"><div className="text-sm font-semibold text-amber-900">계획 승인 대기</div><MarkdownRenderer content={task.pending_plan} /><button type="button" title="계획을 승인하고 실행" disabled={blocked} onClick={() => onRun('위 계획을 승인합니다. 계획에 따라 코드를 수정해 주세요.', 'act', true)} className="mt-2 rounded-md bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50">계획 승인 및 실행</button></div>}
+          {pendingPlan && !planInMessages && <MessageBubble role="assistant" content={task.pending_plan!} disabled={blocked} />}
         </div>
       </div>
       <form data-ui="coding-input-bar" onSubmit={send} className="relative shrink-0 border-t border-line bg-white px-4 py-3 sm:px-6">
         <ScrollToBottomButton containerRef={messagesContainer} contentRef={messagesContent} />
         <div className="mx-auto max-w-4xl">
+          {pendingPlan && <div data-ui="coding-plan-approval-bar" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
+            {blocked ? <span role="status" className="flex items-center gap-2 text-sm text-amber-900"><LoaderCircle size={15} className="animate-spin" />작업 처리 중</span> : <><span className="text-sm text-amber-900">계획 수립 완료 · 검토 후 실행을 승인하세요</span><button data-ui="coding-plan-approve-btn" type="button" title="계획을 승인하고 실행" onClick={() => onRun('위 계획을 승인합니다. 계획에 따라 코드를 수정해 주세요.', 'act', true)} className="rounded-md bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700">계획 승인 및 실행</button></>}
+          </div>}
           <label htmlFor="coding-prompt" className="sr-only">작업 메시지</label>
           <textarea id="coding-prompt" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={handleKeyDown} disabled={blocked} placeholder="작업을 입력하세요" rows={3} className="block w-full rounded-md border border-line bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 disabled:opacity-50" />
           <div className="mt-2 flex items-center gap-2"><div ref={modeRef} className="relative shrink-0">

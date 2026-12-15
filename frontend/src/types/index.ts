@@ -1,4 +1,5 @@
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
+export type MessageFeedback = 1 | -1 | null
 
 export interface OllamaStatus {
   connected: boolean
@@ -40,6 +41,8 @@ export interface ToolApproval {
 }
 
 export interface ChatRoleMessage {
+  id?: string
+  feedback?: MessageFeedback
   role: string
   content?: string
   blocks?: ChatBlock[]
@@ -114,6 +117,8 @@ export interface CodingStep {
 }
 
 export interface CodingMessage {
+  id?: string
+  feedback?: MessageFeedback
   role: string
   content: JsonValue
   message?: Record<string, JsonValue>

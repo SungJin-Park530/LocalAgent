@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ChatWorkspace } from './ChatWorkspace'
 import { NavigationRail } from '../layout/NavigationRail'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
@@ -13,6 +13,7 @@ const health: ReturnType<typeof useOllamaHealth> = {
   start: vi.fn().mockResolvedValue({ status: 'starting', message: '', models: [] }),
 }
 
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
 it('opens the offline health control and starts Ollama', async () => {

@@ -3,6 +3,38 @@ from threading import Event
 
 from backend.routers import chat
 from backend.runtime import cancellation_registry
+from backend.state_store import StateStore
+import coding_manager
+
+
+def test_message_feedback_persists_and_toggles(client, monkeypatch):
+    room_id = client.post("/api/chat/rooms", json={"name": "Feedback"}).json()["room_id"]
+    monkeypatch.setattr(chat, "run_agent_engine", lambda **kwargs: iter([{"type": "text", "content": "Hello"}]))
+    client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "Hi"})
+    path = f"/api/chat/rooms/{room_id}"
+    message = client.get(path).json()["messages"][-1]
+    assert message["feedback"] is None
+    feedback_path = f"/api/messages/{message['id']}/feedback"
+    for value in (1, -1, None):
+        assert client.patch(feedback_path, json={"feedback": value}).json()["feedback"] == value
+        assert client.get(path).json()["messages"][-1]["feedback"] == value
+    for value in (0, 2, True, "1"):
+        assert client.patch(feedback_path, json={"feedback": value}).status_code == 422
+    assert client.patch(feedback_path, json={}).status_code == 422
+    assert client.patch("/api/messages/chat-999999/feedback", json={"feedback": 1}).status_code == 404
+    assert client.patch(f"/api/messages/chat-{'9' * 100}/feedback", json={"feedback": 1}).status_code == 404
+
+
+def test_coding_feedback_survives_state_save(client):
+    state = {"version": 1, "workspaces": {"w": {"tasks": {"t": {"messages": [{"role": "assistant", "content": "code"}]}}}}}
+    store = StateStore(coding_manager._state_path())
+    store.save_coding(state)
+    message = client.get("/api/coding/state").json()["workspaces"]["w"]["tasks"]["t"]["messages"][0]
+    assert message["id"].startswith("coding-")
+    assert client.patch(f"/api/messages/{message['id']}/feedback", json={"feedback": -1}).status_code == 200
+    store.save_coding(state)
+    assert client.get("/api/coding/state").json()["workspaces"]["w"]["tasks"]["t"]["messages"][0]["feedback"] == -1
+    assert client.patch(f"/api/messages/{message['id']}/feedback", json={"feedback": None}).json()["feedback"] is None
 
 
 def test_chat_crud_and_stream(client, monkeypatch, parse_events):

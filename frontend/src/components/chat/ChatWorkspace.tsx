@@ -3,15 +3,17 @@ import type { FormEvent, KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, LoaderCircle, Menu, MessageSquare, MoreVertical, Pencil, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
 import { chatApi } from '../../api/chat'
+import { messagesApi } from '../../api/messages'
 import { useChatStream } from '../../hooks/useChatStream'
 import { useSidebarDrawer } from '../../hooks/useSidebarDrawer'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
-import type { ChatBlock, ChatMessage, ChatRoom, JsonValue } from '../../types'
+import type { ChatBlock, ChatMessage, ChatRoom, JsonValue, MessageFeedback } from '../../types'
 import { StickyHeader } from '../layout/StickyHeader'
 import { ArcReactor } from '../layout/NavigationRail'
 import { MarkdownRenderer } from '../common/MarkdownRenderer'
 import { ScrollToBottomButton } from '../common/ScrollToBottomButton'
 import { ChatRoomSettingsModal } from './ChatRoomSettingsModal'
+import { MessageActionBar } from './MessageActionBar'
 import type { RoomSettingsDraft } from './ChatRoomSettingsModal'
 
 function errorText(reason: unknown): string {
@@ -40,7 +42,7 @@ function Blocks({ blocks, isUser }: { blocks: ChatBlock[]; isUser: boolean }) {
   })}</div>
 }
 
-function Message({ message, showApproval = false, approvalBusy = false, onApproval }: { message: ChatMessage; showApproval?: boolean; approvalBusy?: boolean; onApproval?: (action: 'approve' | 'decline') => void }) {
+function Message({ message, showApproval = false, approvalBusy = false, onApproval, onFeedback }: { message: ChatMessage; showApproval?: boolean; approvalBusy?: boolean; onApproval?: (action: 'approve' | 'decline') => void; onFeedback?: (next: MessageFeedback) => void }) {
   if ('type' in message) return <div className="ml-9 max-w-3xl"><details className="rounded border border-slate-200 bg-white text-sm">
     <summary className="cursor-pointer px-3 py-2 font-medium text-slate-600">도구: {message.name}</summary>
     <pre className="whitespace-pre-wrap break-all border-t border-slate-200 px-3 py-2 text-slate-600">{formatValue(message.content)}</pre>
@@ -60,6 +62,7 @@ function Message({ message, showApproval = false, approvalBusy = false, onApprov
         </div>}
         {(message.tool_approval?.status === 'approved' || message.tool_approval?.status === 'declined') && <div data-ui="tool-approval-badge" className={`mt-3 flex items-start gap-1.5 border-t border-slate-200 pt-3 text-xs ${message.tool_approval.status === 'approved' ? 'text-emerald-700' : 'text-slate-500'}`}>{message.tool_approval.status === 'approved' ? <><Check size={14} className="shrink-0" /><span>{message.tool_approval.required_tool_labels.join(', ')} 도구가 채팅방에 영구 활성화되었습니다</span></> : <><X size={14} className="shrink-0" /><span>도구 활성화를 취소했습니다</span></>}</div>}
       </div>
+      {!isUser && <MessageActionBar messageId={message.id ?? ''} role="assistant" content={[message.content, ...(message.blocks ?? []).filter(block => block.type === 'text').map(block => 'content' in block ? block.content : '')].filter(Boolean).join('\n\n')} feedback={message.feedback ?? null} onFeedbackChange={onFeedback} disabled={approvalBusy || !message.id} />}
     </div>
   </div>
 }
@@ -196,7 +199,8 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
         setSidebarOpen(false)
       } else {
         const roomId = settings.roomId
-        const room = await chatApi.updateRoom(roomId, values)
+        await chatApi.updateRoom(roomId, values)
+        const room = await chatApi.getRoom(roomId)
         if (!mounted.current) return
         setRooms(previous => ({ ...previous, [roomId]: room }))
       }
@@ -211,7 +215,8 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     const name = roomName.trim()
     if (!name) { setError('채팅 이름을 입력하세요.'); return }
     void mutate(async () => {
-      const room = await chatApi.updateRoom(roomId, { name })
+      await chatApi.updateRoom(roomId, { name })
+      const room = await chatApi.getRoom(roomId)
       if (!mounted.current) return
       setRooms(previous => ({ ...previous, [roomId]: room }))
       setEditingRoomId(null)
@@ -263,7 +268,8 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     const roomId = activeRoomId
     if (action === 'decline') {
       void mutate(async () => {
-        const room = await chatApi.declineToolApproval(roomId, messageIndex)
+        await chatApi.declineToolApproval(roomId, messageIndex)
+        const room = await chatApi.getRoom(roomId)
         if (mounted.current) setRooms(previous => ({ ...previous, [roomId]: room }))
       })
       return
@@ -293,6 +299,19 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     setCancelling(true)
     cancelPromise.current = stream.cancel().catch(reason => {
       if (mounted.current) setError(`중단 요청 실패: ${errorText(reason)}`)
+    })
+  }
+
+  function updateFeedback(messageId: string, feedback: MessageFeedback) {
+    const roomId = activeRoomId
+    if (!roomId) return
+    void mutate(async () => {
+      const result = await messagesApi.updateFeedback(messageId, feedback)
+      setRooms(previous => {
+        const room = previous[roomId]
+        if (!room) return previous
+        return { ...previous, [roomId]: { ...room, messages: room.messages.map(item => 'role' in item && item.id === messageId ? { ...item, feedback: result.feedback } : item) } }
+      })
     })
   }
 
@@ -345,8 +364,8 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
       <div ref={messagesContainer} data-ui="chat-message-stream" onScroll={event => { const container = event.currentTarget; followMessages.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 24 }} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         <div ref={messagesContent} className="mx-auto flex min-h-full max-w-4xl flex-col gap-5">
           {activeRoom && activeRoom.messages.length === 0 && !liveMessage && <div data-ui="chat-empty-placeholder" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><h2 className="text-sm font-semibold text-slate-700">대화를 시작해보세요</h2><p className="max-w-md text-sm">질문하거나 방 메뉴에서 필요한 도구를 켜서 파일, 웹, 브라우저 작업을 요청할 수 있습니다.</p></div>}
-          {activeRoom?.messages.map((message, index) => <Message key={index} message={message} showApproval={index === activeRoom.messages.length - 1 && !stream.isRunning && !liveMessage} approvalBusy={busy} onApproval={action => decideApproval(index, action)} />)}
-          {liveMessage && <>{liveMessage.content !== null && <Message message={{ role: 'user', content: liveMessage.content }} />}{liveMessage.content === null && stream.blocks.length === 0 && <div data-ui="tool-approval-loading" role="status" className="ml-9 flex items-center gap-2 text-sm text-slate-500"><LoaderCircle size={16} className="animate-spin" />도구를 활성화하고 요청을 처리하는 중</div>}<Message message={{ role: 'assistant', blocks: stream.blocks }} /></>}
+          {activeRoom?.messages.map((message, index) => <Message key={'role' in message ? message.id ?? index : index} message={message} showApproval={index === activeRoom.messages.length - 1 && !stream.isRunning && !liveMessage} approvalBusy={busy || stream.isRunning} onApproval={action => decideApproval(index, action)} onFeedback={'role' in message && message.id ? next => updateFeedback(message.id!, next) : undefined} />)}
+          {liveMessage && <>{liveMessage.content !== null && <Message message={{ role: 'user', content: liveMessage.content }} />}{liveMessage.content === null && stream.blocks.length === 0 && <div data-ui="tool-approval-loading" role="status" className="ml-9 flex items-center gap-2 text-sm text-slate-500"><LoaderCircle size={16} className="animate-spin" />도구를 활성화하고 요청을 처리하는 중</div>}<Message message={{ role: 'assistant', blocks: stream.blocks }} approvalBusy /></>}
           {!loading && !activeRoom && <p className="text-center text-sm text-slate-500">채팅을 선택하거나 새 채팅을 만드세요.</p>}
           <div ref={messagesEnd} />
         </div>
