@@ -1,4 +1,6 @@
 import json
+import logging
+import re
 from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 from uuid import uuid4
@@ -21,10 +23,14 @@ from tools.coding_workspace import (
 
 
 READ_TOOL_NAMES = frozenset({"list_project_tree", "get_repo_map", "read_file_lines", "search_in_project"})
+logger = logging.getLogger("uvicorn.error")
 WRITE_TOOL_NAMES = frozenset({"replace_in_file", "create_or_overwrite_file"})
 MAX_FAILURES = 3
 COMPACT_MIN_CHARS = 500
 MAX_ZERO_WRITE_RETRIES = 2
+MAX_TOOL_JSON_RETRIES = 2
+TOOL_JSON_REMINDER = "텍스트 본문에 JSON을 출력하지 말고, 바인딩된 네이티브 도구(tool_calls)를 직접 호출해 파일을 작성하세요."
+TOOL_JSON_WARNING = "[⚠️ 도구 호출 JSON을 해석하지 못해 실행을 중단했습니다. 네이티브 도구 호출을 다시 시도하세요.]"
 ZERO_WRITE_REMINDER = (
     "아직 실제 파일이 생성되거나 수정되지 않았습니다. JSON이나 코드블록을 본문에 출력하지 말고 "
     "바인딩된 도구를 네이티브 tool_calls로 호출하세요. 파일 수정에는 "
@@ -47,23 +53,135 @@ class CodingState(TypedDict):
     tool_index: int
     has_written: bool
     zero_write_retries: int
+    tool_json_retries: int
     failed_replace_path: str | None
     failed_replace_count: int
     read_paths: list[str]
+
+
+def _recover_unescaped_file_call(content: str, allowed_names: set[str]) -> dict | None:
+    blocks = re.findall(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content, re.DOTALL | re.IGNORECASE)
+    if len(blocks) > 1:
+        return None
+    text = (blocks[0] if blocks else content).strip()
+    decoder = json.JSONDecoder(strict=False)
+    schemas = {
+        "create_or_overwrite_file": {"file_path", "content", "reason", "allow_overwrite"},
+        "replace_in_file": {"file_path", "old_block", "new_block", "target_content", "replacement_content", "reason", "start_line", "end_line"},
+    }
+    code_fields = {"content", "old_block", "new_block", "target_content", "replacement_content"}
+
+    def skip(index):
+        while index < len(text) and text[index].isspace():
+            index += 1
+        return index
+
+    def token(index, expected):
+        index = skip(index)
+        if not text.startswith(expected, index):
+            raise ValueError("unexpected token")
+        return index + len(expected)
+
+    def value(index):
+        return decoder.raw_decode(text, skip(index))
+
+    try:
+        index = token(0, "{")
+        key, index = value(index)
+        if key != "name":
+            return None
+        name, index = value(token(index, ":"))
+        if name not in schemas or name not in allowed_names:
+            return None
+        key, index = value(token(index, ","))
+        if key not in ("arguments", "parameters"):
+            return None
+        index = token(token(index, ":"), "{")
+        arguments = {}
+        while True:
+            key, index = value(index)
+            if not isinstance(key, str) or key not in schemas[name] or key in arguments:
+                return None
+            index = skip(token(index, ":"))
+            if key in code_fields:
+                index = token(index, '"')
+                start = index
+                backslashes = 0
+                escaped = []
+                while index < len(text):
+                    character = text[index]
+                    if character == '"' and backslashes % 2 == 0:
+                        boundary = skip(index + 1)
+                        if boundary < len(text) and text[boundary] == ',':
+                            try:
+                                next_key, next_index = value(boundary + 1)
+                                if isinstance(next_key, str) and text[skip(next_index):].startswith(':'):
+                                    break
+                            except ValueError:
+                                pass
+                        elif boundary < len(text) and text[boundary] == '}':
+                            if text[skip(boundary + 1):].startswith('}'):
+                                break
+                        escaped.append('\\')
+                    escaped.append(character)
+                    backslashes = backslashes + 1 if character == '\\' else 0
+                    index += 1
+                if index == len(text) or index < start:
+                    return None
+                argument = json.loads('"' + ''.join(escaped) + '"', strict=False)
+                index += 1
+            else:
+                argument, index = value(index)
+            arguments[key] = argument
+            index = skip(index)
+            if index < len(text) and text[index] == ',':
+                index += 1
+                continue
+            index = token(token(index, "}"), "}")
+            if skip(index) != len(text):
+                return None
+            break
+        if not isinstance(arguments.get("file_path"), str) or not arguments["file_path"]:
+            return None
+        if name == "replace_in_file":
+            for alias, canonical in (("target_content", "old_block"), ("replacement_content", "new_block")):
+                if alias in arguments:
+                    if canonical in arguments:
+                        return None
+                    arguments[canonical] = arguments.pop(alias)
+        required = ("content",) if name == "create_or_overwrite_file" else ("old_block", "new_block")
+        if any(not isinstance(arguments.get(field), str) for field in required):
+            return None
+        if "reason" in arguments and not isinstance(arguments["reason"], str):
+            return None
+        if "allow_overwrite" in arguments and not isinstance(arguments["allow_overwrite"], bool):
+            return None
+        if arguments.get("allow_overwrite") is True:
+            return None
+        if any(field in arguments and (not isinstance(arguments[field], int) or isinstance(arguments[field], bool))
+               for field in ("start_line", "end_line")):
+            return None
+        return {"name": name, "args": arguments, "id": str(uuid4()), "type": "tool_call"}
+    except (ValueError, TypeError):
+        return None
 
 
 def _restore_text_tool_calls(response: AIMessage, allowed_names: set[str]) -> AIMessage:
     if response.tool_calls or not isinstance(response.content, str):
         return response
     decoder = json.JSONDecoder()
+    lenient_decoder = json.JSONDecoder(strict=False)
     calls = []
     position = 0
     while (position := response.content.find("{", position)) != -1:
         try:
             value, end = decoder.raw_decode(response.content, position)
         except json.JSONDecodeError:
-            position += 1
-            continue
+            try:
+                value, end = lenient_decoder.raw_decode(response.content, position)
+            except json.JSONDecodeError:
+                position += 1
+                continue
         position = end
         if not isinstance(value, dict):
             continue
@@ -71,7 +189,34 @@ def _restore_text_tool_calls(response: AIMessage, allowed_names: set[str]) -> AI
         arguments = value.get("arguments", value.get("parameters"))
         if isinstance(name, str) and name in allowed_names and isinstance(arguments, dict):
             calls.append({"name": name, "args": arguments, "id": str(uuid4()), "type": "tool_call"})
+    if not calls:
+        recovered = _recover_unescaped_file_call(response.content, allowed_names)
+        if recovered:
+            calls.append(recovered)
     return response.model_copy(update={"content": "", "tool_calls": calls}) if calls else response
+
+
+def _contains_tool_json(content: object, allowed_names: set[str]) -> bool:
+    if not isinstance(content, str) or "{" not in content:
+        return False
+    for match in re.finditer(r'"name"\s*:\s*"([^"\\]+)"', content):
+        if match.group(1) in allowed_names and re.search(r'"(?:arguments|parameters)"\s*:', content[match.end():]):
+            return True
+    return False
+
+
+def _log_tool_json_failure(content: str) -> None:
+    start = content.find("{")
+    around = ""
+    try:
+        json.JSONDecoder().raw_decode(content, start)
+    except json.JSONDecodeError as error:
+        detail = f"{error.msg} (line {error.lineno}, column {error.colno}, offset {error.pos})"
+        around = content[max(0, error.pos - 150):error.pos + 150]
+    else:
+        detail = "JSON 구조 또는 도구 인자가 올바르지 않습니다"
+    logger.warning("[coding] tool JSON parse failed: %s; length=%d; head=%r; around=%r; tail=%r",
+                   detail, len(content), content[:200], around, content[-200:])
 
 
 def _compact_coding_messages(messages: list[BaseMessage], recent_window: int = 6) -> list[BaseMessage]:
@@ -143,7 +288,7 @@ def _remove_blocked_plan_writes(messages: list[BaseMessage]) -> list[BaseMessage
 
 def _load_coding_prompt(phase: Literal["plan", "act"]) -> str:
     root = Path(PROMPTS_DIR) / "coding"
-    names = ("01_coder_system.md", "02_plan_mode.md" if phase == "plan" else "03_act_mode.md")
+    names = ("01_coder_system.md", "02_plan_mode.md") if phase == "plan" else ("03_act_mode.md", "01_coder_system.md")
     sections = []
     for name in names:
         path = root / name
@@ -230,8 +375,18 @@ def _run_graph_events(
         system_prompt = prompt + ("\n\n[고정된 핵심 파일 컨텍스트]\n" + "\n\n".join(sections) if sections else "")
         model_messages = [SystemMessage(content=system_prompt), *_compact_coding_messages(state["messages"])]
         retries = state["zero_write_retries"]
+        tool_json_retries = state["tool_json_retries"]
         while True:
             response = _restore_text_tool_calls(runner.invoke(model_messages), set(tool_by_name))
+            if phase == "act" and not response.tool_calls and _contains_tool_json(response.content, set(tool_by_name)):
+                _log_tool_json_failure(response.content)
+                if tool_json_retries >= MAX_TOOL_JSON_RETRIES:
+                    response = response.model_copy(update={"content": TOOL_JSON_WARNING})
+                    break
+                if not any(isinstance(message, HumanMessage) and message.content == TOOL_JSON_REMINDER for message in model_messages):
+                    model_messages.append(HumanMessage(content=TOOL_JSON_REMINDER))
+                tool_json_retries += 1
+                continue
             if phase != "act" or response.tool_calls or (state["has_written"] and snapshot_manager.get_modified_files()):
                 break
             if retries >= MAX_ZERO_WRITE_RETRIES:
@@ -240,7 +395,8 @@ def _run_graph_events(
             if retries == state["zero_write_retries"]:
                 model_messages.append(HumanMessage(content=ZERO_WRITE_REMINDER))
             retries += 1
-        return {"messages": [response], "tool_index": 0, "zero_write_retries": retries, "read_paths": list(read_paths)}
+        return {"messages": [response], "tool_index": 0, "zero_write_retries": retries,
+            "tool_json_retries": tool_json_retries, "read_paths": list(read_paths)}
 
     def tools_node(state: CodingState):
         failures = state["consecutive_failures"]
@@ -317,7 +473,7 @@ def _run_graph_events(
         for update in compiled.stream(
             {"messages": _remove_blocked_plan_writes(messages) if phase == "act" else list(messages),
              "consecutive_failures": 0, "failure_details": [], "stopped": False,
-             "tool_index": 0, "has_written": False, "zero_write_retries": 0,
+             "tool_index": 0, "has_written": False, "zero_write_retries": 0, "tool_json_retries": 0,
              "failed_replace_path": None, "failed_replace_count": 0,
              "read_paths": list(_read_file_history(messages, root))},
             config={"recursion_limit": 40}, stream_mode="updates",
