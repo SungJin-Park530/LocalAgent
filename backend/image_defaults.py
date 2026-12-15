@@ -1,0 +1,2 @@
+DEFAULT_POSITIVE_PREFIX = "masterpiece, best quality, amazing quality, very aesthetic, absurdres"
+DEFAULT_NEGATIVE_PROMPT = "lowres, (bad), text, error, fewer, extra, missing, worst quality, jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, chromatic aberration, signature, extra digits, artistic error, username, scan, [abstract]"

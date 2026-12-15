@@ -106,6 +106,44 @@ def test_stream_saves_each_output_and_upscales(client, monkeypatch):
     assert calls[1][1]["denoise"] == 0.35 and calls[1][1]["seed"] == 42
 
 
+@pytest.mark.parametrize("mode", ["txt2img", "img2img"])
+def test_separated_prompts_merge_and_survive_upscale(client, monkeypatch, mode):
+    test_client, _ = client
+    calls = []
+
+    async def fake_generate(url, params, reference, upscale):
+        calls.append(params)
+        yield "image", png()
+
+    monkeypatch.setattr(comfy_image, "generate", fake_generate)
+    request = {"mode": mode, "prompt": "  subject  ", "negative_prompt": "  blur  ", "base_prompt": "  quality  ", "base_negative_prompt": "  defects  ", "base_model": "base"}
+    if mode == "img2img":
+        request["reference_image_base64"] = base64.b64encode(png()).decode()
+    result = events(test_client.post("/api/image/generate", json=request))[-1]["payload"]["generation"]
+    assert (calls[-1]["prompt"], calls[-1]["negative_prompt"]) == ("quality, subject", "defects, blur")
+    assert (result["prompt"], result["negative_prompt"], result["base_prompt"], result["base_negative_prompt"]) == ("  subject  ", "  blur  ", "  quality  ", "  defects  ")
+    history = test_client.get("/api/image/history").json()[0]
+    assert history["base_prompt"] == "  quality  " and history["base_negative_prompt"] == "  defects  "
+    upscale = events(test_client.post("/api/image/upscale", json={"generation_id": result["id"]}))[-1]["payload"]["generation"]
+    assert calls[-1]["prompt"] == "quality, subject"
+    assert upscale["base_prompt"] == "  quality  " and upscale["prompt"] == "  subject  "
+    events(test_client.post("/api/image/upscale", json={"generation_id": result["id"], "base_prompt": "new", "prompt": "", "base_negative_prompt": "", "negative_prompt": "bad"}))
+    assert (calls[-1]["prompt"], calls[-1]["negative_prompt"]) == ("new", "bad")
+    assert test_client.post("/api/image/generate", json={**request, "prompt": " ", "base_prompt": " "}).status_code == 422
+
+
+def test_existing_image_history_columns_upgrade(tmp_path):
+    path = tmp_path / "state.db"
+    store = StateStore(path)
+    with store._connect() as connection, connection:
+        connection.execute("INSERT INTO image_generations (mode, prompt, width, height, steps, cfg, seed, image_path) VALUES ('txt2img', 'legacy', 1, 1, 1, 1, 1, 'old.png')")
+        connection.execute("ALTER TABLE image_generations DROP COLUMN base_prompt")
+        connection.execute("ALTER TABLE image_generations DROP COLUMN base_negative_prompt")
+    upgraded = StateStore(path)
+    with upgraded._connect() as connection:
+        assert connection.execute("SELECT prompt, base_prompt, base_negative_prompt FROM image_generations").fetchone() == ("legacy", "", "")
+
+
 def test_img2img_and_invalid_inputs(client, monkeypatch):
     test_client, _ = client
     calls = []

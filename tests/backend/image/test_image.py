@@ -30,6 +30,25 @@ def test_settings_defaults_and_roundtrip(image_client):
     assert client.put("/api/image/settings", json=settings).status_code == 422
 
 
+def test_prompt_preset_crud_and_one_time_seed(image_client):
+    client, store = image_client
+    presets = client.get("/api/image/presets").json()
+    assert len(presets) == 1
+    default = presets[0]
+    assert (default["name"], default["base_prompt"], default["base_negative_prompt"]) == ("기본 (Default)", image.DEFAULT_POSITIVE_PREFIX, image.DEFAULT_NEGATIVE_PROMPT)
+    response = client.post("/api/image/presets", json={"name": " Custom ", "base_prompt": "positive", "base_negative_prompt": "negative"})
+    assert response.status_code == 201
+    created = response.json()
+    assert (created["name"], created["base_prompt"], created["base_negative_prompt"]) == ("Custom", "positive", "negative")
+    assert client.post("/api/image/presets", json={"name": "   "}).status_code == 422
+    assert len(client.get("/api/image/presets").json()) == 2
+    assert client.delete(f"/api/image/presets/{created['id']}").json() == {"deleted": created["id"]}
+    assert client.delete(f"/api/image/presets/{created['id']}").status_code == 404
+    assert client.delete(f"/api/image/presets/{default['id']}").status_code == 200
+    assert StateStore(store.db_path)
+    assert client.get("/api/image/presets").json() == []
+
+
 def test_history_delete_preserves_file(image_client, tmp_path):
     client, store = image_client
     path = tmp_path / "image.png"

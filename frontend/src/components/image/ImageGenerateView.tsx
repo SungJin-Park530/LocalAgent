@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Dice5, Download, Grid2X2, Image as ImageIcon, List, RefreshCw, Trash2, X } from 'lucide-react'
 import { imageApi, loraModelName } from '../../api/image'
-import type { ImageGenerateInput, ImageGeneration, ImageModel, ImageModels, ImageSettings } from '../../api/image'
+import type { ImageGenerateInput, ImageGeneration, ImageModel, ImageModels, ImagePromptPreset, ImageSettings } from '../../api/image'
 import type { StreamEvent } from '../../api/sse'
 import { PromptTagInput } from './PromptTagInput'
 
@@ -15,6 +15,12 @@ const qualities = [['draft', '빠른 초안'], ['balanced', '표준 균형'], ['
 const defaultPositivePrefix = 'masterpiece, best quality, amazing quality, very aesthetic, absurdres'
 const defaultNegativePrompt = 'lowres, (bad), text, error, fewer, extra, missing, worst quality, jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, chromatic aberration, signature, extra digits, artistic error, username, scan, [abstract]'
 type LoraSelection = Record<string, { enabled: boolean; weight: number }>
+
+function withoutBase(value: string, base: string): string {
+  if (!base || !value.startsWith(base)) return value
+  const suffix = value.slice(base.length)
+  return suffix === '' ? '' : suffix.startsWith(', ') ? suffix.slice(2) : value
+}
 
 function fileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -36,8 +42,15 @@ export function ImageGenerateView({ settings, connected, models, history, setHis
   const [assisting, setAssisting] = useState(false)
   const [family, setFamily] = useState<'sdxl' | 'flux'>('sdxl')
   const [mode, setMode] = useState<'txt2img' | 'img2img'>('txt2img')
-  const [prompt, setPrompt] = useState(defaultPositivePrefix)
-  const [negative, setNegative] = useState(defaultNegativePrompt)
+  const [prompt, setPrompt] = useState('')
+  const [negative, setNegative] = useState('')
+  const [basePrompt, setBasePrompt] = useState(defaultPositivePrefix)
+  const [baseNegative, setBaseNegative] = useState(defaultNegativePrompt)
+  const [presets, setPresets] = useState<ImagePromptPreset[]>([])
+  const [presetId, setPresetId] = useState('')
+  const [presetName, setPresetName] = useState('')
+  const [savingPreset, setSavingPreset] = useState(false)
+  const [presetNotice, setPresetNotice] = useState('')
   const [baseModel, setBaseModel] = useState('')
   const [loras, setLoras] = useState<LoraSelection>({})
   const [paramMode, setParamMode] = useState(settings.ui_mode)
@@ -66,6 +79,17 @@ export function ImageGenerateView({ settings, connected, models, history, setHis
     const words = (items: ImageModel[]) => items.flatMap(model => model.trigger_word.split(',')).map(word => word.trim()).filter(Boolean)
     return Array.from(new Set([...words(models.loras.filter(model => loras[model.file_path]?.enabled)), ...words(models.loras)]))
   }, [models.loras, loras])
+
+  useEffect(() => {
+    let active = true
+    imageApi.presets().then(items => {
+      if (!active) return
+      setPresets(items)
+      const defaultPreset = items.find(item => item.base_prompt === defaultPositivePrefix && item.base_negative_prompt === defaultNegativePrompt)
+      setPresetId(defaultPreset ? String(defaultPreset.id) : '')
+    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : String(reason)) })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (!trimmedQuery) { setSearchResults(null); return }
@@ -101,7 +125,7 @@ export function ImageGenerateView({ settings, connected, models, history, setHis
     try {
       const triggers = models.loras.filter(model => loras[model.file_path]?.enabled && model.trigger_word).map(model => model.trigger_word)
       const result = await imageApi.promptAssist(assistantText, family, triggers)
-      setPrompt(result.positive_prompt); setNegative(result.negative_prompt)
+      setPrompt(withoutBase(result.positive_prompt, defaultPositivePrefix)); setNegative(withoutBase(result.negative_prompt, defaultNegativePrompt))
       setAssistWarning(result.warning ?? '')
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setAssisting(false) }
@@ -109,6 +133,7 @@ export function ImageGenerateView({ settings, connected, models, history, setHis
 
   function restore(entry: ImageGeneration) {
     setSelected(entry); setSelectedUrl(imageApi.imageUrl(entry.id)); setMode(entry.mode); setPrompt(entry.prompt); setNegative(entry.negative_prompt)
+    setBasePrompt(entry.base_prompt ?? ''); setBaseNegative(entry.base_negative_prompt ?? '')
     setBaseModel(entry.base_model); setSteps(entry.steps); setCfg(entry.cfg); setSeed(entry.seed)
     setRatio(entry.width === entry.height ? '1:1' : entry.width > entry.height ? '16:9' : '9:16')
     try {
@@ -142,10 +167,10 @@ export function ImageGenerateView({ settings, connected, models, history, setHis
     try {
       if (upscale) {
         if (!selected) throw new Error('이미지를 선택하세요')
-        await imageApi.upscale(selected.id, handleStream)
+        await imageApi.upscale(selected.id, handleStream, { prompt, negative_prompt: negative, base_prompt: basePrompt, base_negative_prompt: baseNegative })
       } else {
         const input: ImageGenerateInput = {
-          mode, prompt, negative_prompt: negative, base_model: baseModel,
+          mode, prompt, negative_prompt: negative, base_prompt: basePrompt, base_negative_prompt: baseNegative, base_model: baseModel,
           loras: models.loras.filter(model => loras[model.file_path]?.enabled).map(model => ({ name: loraModelName(model, settings.comfyui_root_path), weight: loras[model.file_path].weight })),
           ratio, preset: quality === 'draft' || quality === 'fast' ? 'fast' : quality === 'high' ? 'high' : 'balanced', seed, batch, denoise: strength,
           ...(paramMode === 'advanced' ? { steps, cfg } : {}),
@@ -164,8 +189,39 @@ export function ImageGenerateView({ settings, connected, models, history, setHis
   function closeSelected() {
     setSelected(null)
     setSelectedUrl('')
-    setPrompt(defaultPositivePrefix)
-    setNegative(defaultNegativePrompt)
+    setPrompt('')
+    setNegative('')
+    setBasePrompt(defaultPositivePrefix)
+    setBaseNegative(defaultNegativePrompt)
+  }
+
+  function applyPreset(id = presetId) {
+    const preset = presets.find(item => String(item.id) === id)
+    setBasePrompt(preset?.base_prompt ?? defaultPositivePrefix)
+    setBaseNegative(preset?.base_negative_prompt ?? defaultNegativePrompt)
+    setPresetNotice('긍정·부정 기본값 적용됨')
+  }
+
+  async function savePreset() {
+    if (!presetName.trim() || savingPreset) return
+    setSavingPreset(true); setError('')
+    try {
+      const preset = await imageApi.savePreset({ name: presetName.trim(), base_prompt: basePrompt, base_negative_prompt: baseNegative })
+      setPresets(previous => [...previous, preset]); setPresetId(String(preset.id)); setPresetName(''); setPresetNotice('프리셋 저장됨')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setSavingPreset(false) }
+  }
+
+  async function deletePreset() {
+    const preset = presets.find(item => String(item.id) === presetId)
+    if (!preset || !window.confirm(`"${preset.name}" 프리셋을 삭제하시겠습니까?`)) return
+    setSavingPreset(true); setError('')
+    try {
+      await imageApi.deletePreset(preset.id)
+      const remaining = presets.filter(item => item.id !== preset.id)
+      setPresets(remaining); setPresetId(remaining[0] ? String(remaining[0].id) : ''); setPresetNotice('프리셋 삭제됨')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setSavingPreset(false) }
   }
 
   function requestDelete(ids: number[]) { if (ids.length > 0) setDeleteIds(ids) }
@@ -208,10 +264,21 @@ export function ImageGenerateView({ settings, connected, models, history, setHis
       <section data-ui="image-prompt-assistant" className="space-y-2 rounded-md border border-line bg-white p-3"><h2 className="text-sm font-semibold text-slate-800">프롬프트 어시스턴트</h2><textarea value={assistantText} onChange={event => setAssistantText(event.target.value)} placeholder="만들고 싶은 이미지를 설명하세요" aria-label="이미지 설명" rows={3} className={field} /><div className="flex gap-2"><select aria-label="모델 계열" value={family} onChange={event => setFamily(event.target.value as 'sdxl' | 'flux')} className={`${field} min-w-0 flex-1`}><option value="sdxl">SDXL</option><option value="flux">Flux</option></select><button type="button" disabled={assisting || !assistantText.trim()} onClick={() => void assist()} className={button}>{assisting ? '변환 중...' : '태그로 변환'}</button></div></section>
       <div data-ui="image-generation-mode" className="grid grid-cols-2 rounded-md bg-slate-200 p-1">{([['txt2img', '텍스트로 생성'], ['img2img', '이미지로 변형']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)} className={`rounded px-1 py-2 text-xs font-semibold ${mode === value ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}>{label}</button>)}</div>
       {mode === 'img2img' && <section data-ui="image-reference-panel" className="space-y-2"><label className="block text-xs font-semibold text-slate-700">참조 이미지<input type="file" accept="image/png,image/jpeg,image/webp" className="mt-2 block w-full text-xs" onChange={event => { setReferenceFile(event.target.files?.[0] ?? null); setReferenceId(null); setReferenceUrl('') }} /></label>{referenceUrl && <img src={referenceUrl} alt="참조 이미지" className="h-24 max-w-full rounded object-contain" />}<label className="block text-xs text-slate-600">변화 강도 {strength.toFixed(2)}<input type="range" min="0" max="1" step="0.01" value={strength} onChange={event => setStrength(Number(event.target.value))} className="mt-1 w-full accent-amber-500" /></label></section>}
-      <div className="space-y-1 text-xs font-semibold text-slate-600"><label htmlFor="image-positive-prompt" className="block">긍정 프롬프트</label><PromptTagInput id="image-positive-prompt" dataUi="image-positive-prompt-input" value={prompt} onChange={setPrompt} rows={3} triggers={loraTriggers} /></div><div className="space-y-1"><div className="flex items-center justify-between gap-2"><label htmlFor="image-negative-prompt" className="text-xs font-semibold text-slate-600">부정 프롬프트 (Negative Prompt)</label><button data-ui="image-fill-default-negative-btn" type="button" onClick={() => setNegative(defaultNegativePrompt)} className="shrink-0 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50">기본값 넣기</button></div><PromptTagInput id="image-negative-prompt" dataUi="image-negative-prompt-input" value={negative} onChange={setNegative} rows={2} triggers={loraTriggers} /></div>
+      <section data-ui="image-prompt-section" className="space-y-3">
+        <div data-ui="image-preset-controls" className="space-y-2">
+          <label htmlFor="image-preset-select" className="block text-xs font-semibold text-slate-700">프롬프트 프리셋</label>
+          <div className="flex gap-1"><select id="image-preset-select" data-ui="image-preset-select" value={presetId} onChange={event => { setPresetId(event.target.value); applyPreset(event.target.value) }} className={`${field} min-w-0 flex-1`}><option value="">시스템 기본값</option>{presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select><button data-ui="image-preset-delete-btn" type="button" title="선택 프리셋 삭제" aria-label="선택 프리셋 삭제" disabled={!presetId || savingPreset} onClick={() => void deletePreset()} className={button}><Trash2 size={15} /></button></div>
+          <div className="flex gap-1"><input data-ui="image-preset-name-input" aria-label="프리셋 이름" maxLength={100} value={presetName} onChange={event => setPresetName(event.target.value)} placeholder="프리셋 이름" className={`${field} min-w-0 flex-1`} /><button data-ui="image-preset-save-btn" type="button" disabled={!presetName.trim() || savingPreset} onClick={() => void savePreset()} className={button}>프리셋 저장</button></div>
+          <div className="flex flex-wrap items-center gap-2"><button data-ui="image-fill-default-prompts-btn" type="button" onClick={() => applyPreset()} className={smallButton}>기본값 넣기</button>{presetNotice && <span data-ui="image-preset-notice" role="status" className="text-xs text-emerald-700">{presetNotice}</span>}</div>
+        </div>
+        <div className="space-y-1"><label htmlFor="image-positive-prompt" className="block text-xs font-semibold text-slate-600">긍정 사용자 프롬프트</label><PromptTagInput id="image-positive-prompt" dataUi="image-positive-prompt-input" value={prompt} onChange={setPrompt} rows={3} triggers={loraTriggers} /></div>
+        <details data-ui="image-base-positive-accordion" className="group"><summary className="cursor-pointer text-xs font-semibold text-slate-600">긍정 기본 프롬프트 (접기/펼치기)</summary><div className="mt-2"><label htmlFor="image-base-positive-prompt" className="sr-only">긍정 기본 프롬프트</label><PromptTagInput id="image-base-positive-prompt" dataUi="image-base-positive-prompt-input" value={basePrompt} onChange={setBasePrompt} rows={3} triggers={loraTriggers} /></div></details>
+        <div className="space-y-1"><label htmlFor="image-negative-prompt" className="block text-xs font-semibold text-slate-600">부정 사용자 프롬프트</label><PromptTagInput id="image-negative-prompt" dataUi="image-negative-prompt-input" value={negative} onChange={setNegative} rows={3} triggers={loraTriggers} /></div>
+        <details data-ui="image-base-negative-accordion" className="group"><summary className="cursor-pointer text-xs font-semibold text-slate-600">부정 기본 프롬프트 (접기/펼치기)</summary><div className="mt-2"><label htmlFor="image-base-negative-prompt" className="sr-only">부정 기본 프롬프트</label><PromptTagInput id="image-base-negative-prompt" dataUi="image-base-negative-prompt-input" value={baseNegative} onChange={setBaseNegative} rows={3} triggers={loraTriggers} /></div></details>
+      </section>
       <section data-ui="image-model-mixer" className="space-y-2"><h2 className="text-sm font-semibold text-slate-800">베이스 모델 &amp; LoRA</h2><select aria-label="베이스 모델" value={baseModel} onChange={event => setBaseModel(event.target.value)} className={field}><option value="">체크포인트 선택</option>{baseModel && !models.checkpoints.some(model => model.name === baseModel) && <option value={baseModel}>{baseModel}</option>}{models.checkpoints.map(model => <option key={model.file_path} value={model.name}>{model.name}</option>)}</select>{models.loras.length === 0 && <p className="text-xs text-slate-500">사용 가능한 LoRA가 없습니다.</p>}{models.loras.map(model => <div data-ui="image-lora-item" key={model.file_path} className="rounded-md border border-line bg-white p-2"><label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={loras[model.file_path]?.enabled ?? false} onChange={event => setLoras(previous => ({ ...previous, [model.file_path]: { enabled: event.target.checked, weight: previous[model.file_path]?.weight ?? 1 } }))} className="accent-amber-500" /><span className="min-w-0 flex-1 break-all">{model.name}</span>{model.trigger_word && <span className="rounded bg-sky-50 px-1 text-sky-700">{model.trigger_word}</span>}</label><div className="mt-2 flex items-center gap-2"><input aria-label={`${model.name} 가중치`} type="range" min="0" max="1.5" step="0.05" value={loras[model.file_path]?.weight ?? 1} onChange={event => setLoras(previous => ({ ...previous, [model.file_path]: { enabled: previous[model.file_path]?.enabled ?? false, weight: Number(event.target.value) } }))} className="w-full accent-amber-500" /><span className="text-xs text-slate-500">{(loras[model.file_path]?.weight ?? 1).toFixed(2)}</span></div></div>)}</section>
       <section data-ui="image-parameters" className="space-y-3"><div className="flex items-center justify-between"><h2 className="text-sm font-semibold text-slate-800">생성 설정</h2><div data-ui="image-param-mode-toggle" className="flex rounded bg-slate-200 p-0.5">{([['easy', '간편'], ['advanced', '고급']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={paramMode === value} onClick={() => setParamMode(value)} className={`rounded px-2 py-1 text-xs ${paramMode === value ? 'bg-white font-semibold text-slate-800' : 'text-slate-500'}`}>{label}</button>)}</div></div><div className="grid grid-cols-3 gap-1">{ratios.map(value => <button type="button" key={value} aria-pressed={ratio === value} onClick={() => setRatio(value)} className={`${button} ${ratio === value ? 'border-amber-400 bg-amber-50' : ''}`}>{value}</button>)}</div>{paramMode === 'easy' ? <div className="grid grid-cols-3 gap-1">{qualities.map(([value, label]) => <button type="button" key={value} aria-pressed={quality === value} onClick={() => setQuality(value)} className={`${button} ${quality === value ? 'border-amber-400 bg-amber-50' : ''}`}>{label}</button>)}</div> : <div className="grid grid-cols-2 gap-2"><label className="text-xs text-slate-600">Steps<input type="number" min="1" max="150" value={steps} onChange={event => setSteps(Number(event.target.value))} className={field} /></label><label className="text-xs text-slate-600">CFG Scale<input type="number" min="0" max="30" step="0.1" value={cfg} onChange={event => setCfg(Number(event.target.value))} className={field} /></label></div>}<div className="grid grid-cols-2 gap-2"><label className="text-xs text-slate-600">Seed<span className="flex gap-1"><input type="number" min="-1" value={seed} onChange={event => setSeed(Number(event.target.value))} className={field} /><button type="button" title="랜덤 시드" aria-label="랜덤 시드" onClick={() => setSeed(-1)} className={button}><Dice5 size={15} /></button></span></label><label className="text-xs text-slate-600">생성 매수<input type="number" min="1" max="8" value={batch} onChange={event => setBatch(Number(event.target.value))} className={field} /></label></div></section>
-      <div className="sticky bottom-0 mt-auto bg-rail pt-2"><button data-ui="image-generate-submit-btn" type="button" disabled={busy || !connected || !prompt.trim() || !baseModel} onClick={() => void runGeneration()} className="w-full rounded-md bg-stark px-3 py-2.5 text-sm font-semibold text-slate-900 disabled:cursor-not-allowed disabled:opacity-50">이미지 생성</button></div>
+      <div className="sticky bottom-0 mt-auto bg-rail pt-2"><button data-ui="image-generate-submit-btn" type="button" disabled={busy || !connected || !(prompt.trim() || basePrompt.trim()) || !baseModel} onClick={() => void runGeneration()} className="w-full rounded-md bg-stark px-3 py-2.5 text-sm font-semibold text-slate-900 disabled:cursor-not-allowed disabled:opacity-50">이미지 생성</button></div>
     </aside>
     <section data-ui="image-main-canvas" className="flex min-h-[420px] min-w-0 flex-col gap-3 p-4 lg:overflow-y-auto"><div className="flex items-start justify-between gap-3"><div><h2 className="text-base font-semibold text-slate-800">이미지 생성</h2><p className="mt-1 text-xs text-slate-500">{selected ? `생성 기록 #${selected.id}` : '선택된 이미지 없음'}</p></div><button data-ui="image-canvas-close-btn" type="button" title="선택 이미지 닫기" aria-label="선택 이미지 닫기" disabled={!selected || busy || assisting} onClick={closeSelected} className="rounded p-1.5 text-slate-500 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"><X size={18} /></button></div><div className="relative flex min-h-[300px] flex-1 items-center justify-center overflow-hidden rounded-md border border-line bg-rail">{selected ? <img src={selectedUrl || imageApi.imageUrl(selected.id)} alt={`생성 이미지 ${selected.id}`} className="max-h-full max-w-full object-contain" /> : <div className="mx-4 max-w-sm rounded-md border border-line bg-white p-5 text-center"><ImageIcon size={28} className="mx-auto text-slate-400" /><p className="mt-3 text-sm font-semibold text-slate-700">{connected ? '생성된 이미지가 없습니다' : 'ComfyUI에 연결되지 않았습니다'}</p></div>}{busy && <div data-ui="image-generation-progress" role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/85 text-sm font-semibold text-slate-700"><span>이미지 처리 중 {progress.completed > 0 && `· ${progress.completed}개 완료`}</span><span>{progress.max > 0 ? `${progress.step} / ${progress.max} · ${Math.round(progress.percent)}%` : '요청 처리 중...'}</span><progress max="100" value={Math.max(0, Math.min(100, progress.percent))} className="w-48 accent-amber-500" /></div>}</div><div data-ui="image-canvas-actions" className="flex flex-wrap justify-center gap-2">{selected ? <a href={imageApi.imageUrl(selected.id)} download className={button}><Download size={14} />다운로드</a> : <button type="button" disabled className={button}><Download size={14} />다운로드</button>}<button type="button" disabled={!selected || busy} onClick={() => { if (selected) { setReferenceFile(null); setReferenceId(selected.id); setReferenceUrl(imageApi.imageUrl(selected.id)); setMode('img2img') } }} className={button}><ImageIcon size={14} />img2img로 보내기</button><button type="button" disabled={!selected || busy || !connected} onClick={() => void runGeneration(true)} className={button}>2배 업스케일</button><button type="button" disabled={!selected} onClick={() => { if (selected) restore(selected) }} className={button}><RefreshCw size={14} />설정 불러오기</button><button type="button" disabled={!selected || busy} onClick={() => requestDelete(selected ? [selected.id] : [])} className={`${button} text-red-700`}><Trash2 size={14} />삭제</button></div>{selected && <p className="text-center text-xs text-slate-500">{selected.base_model} · {selected.width} × {selected.height} · {selected.steps} steps · CFG {selected.cfg} · Seed {selected.seed}</p>}</section>
     <aside data-ui="image-history-panel" className="min-h-0 max-h-[60vh] overflow-y-auto border-t border-line bg-rail lg:max-h-none lg:border-t-0 lg:border-l">

@@ -12,14 +12,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from backend.state_store import StateStore
+from backend.image_defaults import DEFAULT_NEGATIVE_PROMPT, DEFAULT_POSITIVE_PREFIX
 from config import settings
 from config.settings import PROMPTS_DIR
 
 
 router = APIRouter(prefix="/api/image", tags=["image"])
 
-DEFAULT_POSITIVE_PREFIX = "masterpiece, best quality, amazing quality, very aesthetic, absurdres"
-DEFAULT_NEGATIVE_PROMPT = "lowres, (bad), text, error, fewer, extra, missing, worst quality, jpeg artifacts, low quality, watermark, unfinished, displeasing, oldest, early, chromatic aberration, signature, extra digits, artistic error, username, scan, [abstract]"
 EXCLUSION_PATTERN = re.compile(r"없|제외|빼|빼고|말고|않|금지|without|exclude|avoid|\bno\b", re.IGNORECASE)
 
 
@@ -66,8 +65,46 @@ class BatchDeleteInput(BaseModel):
     delete_file: bool = False
 
 
+class PromptPresetInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    base_prompt: str = Field(default="", max_length=10000)
+    base_negative_prompt: str = Field(default="", max_length=10000)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Preset name cannot be blank")
+        return value.strip()
+
+
 def get_store() -> StateStore:
     return StateStore()
+
+
+@router.get("/presets")
+def get_prompt_presets():
+    with get_store()._connect() as connection:
+        connection.row_factory = sqlite3.Row
+        return [dict(row) for row in connection.execute("SELECT * FROM image_prompt_presets ORDER BY id")]
+
+
+@router.post("/presets", status_code=201)
+def create_prompt_preset(data: PromptPresetInput):
+    with get_store()._connect() as connection:
+        connection.row_factory = sqlite3.Row
+        with connection:
+            cursor = connection.execute("INSERT INTO image_prompt_presets (name, base_prompt, base_negative_prompt) VALUES (?, ?, ?)", (data.name, data.base_prompt, data.base_negative_prompt))
+            return dict(connection.execute("SELECT * FROM image_prompt_presets WHERE id=?", (cursor.lastrowid,)).fetchone())
+
+
+@router.delete("/presets/{preset_id}")
+def delete_prompt_preset(preset_id: int):
+    with get_store()._connect() as connection:
+        with connection:
+            if not connection.execute("DELETE FROM image_prompt_presets WHERE id=?", (preset_id,)).rowcount:
+                raise HTTPException(404, "Preset not found")
+    return {"deleted": preset_id}
 
 
 def _settings(store: StateStore) -> dict:

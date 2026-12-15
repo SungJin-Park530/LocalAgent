@@ -23,14 +23,17 @@ export interface ImageTrainInput {
 }
 export interface ImageGenerateInput {
   mode: 'txt2img' | 'img2img'; prompt: string; negative_prompt: string; base_model: string
+  base_prompt?: string; base_negative_prompt?: string
   loras: { name: string; weight: number }[]; ratio: string; preset: 'fast' | 'balanced' | 'high'
   steps?: number; cfg?: number; seed: number; batch: number; denoise: number
   reference_image_base64?: string; reference_generation_id?: number
 }
 export interface ImageGeneration {
   id: number; mode: 'txt2img' | 'img2img'; prompt: string; negative_prompt: string; base_model: string
+  base_prompt?: string; base_negative_prompt?: string
   loras_json: string; width: number; height: number; steps: number; cfg: number; seed: number; image_path: string; created_at: string
 }
+export interface ImagePromptPreset { id: number; name: string; base_prompt: string; base_negative_prompt: string; created_at: string }
 
 async function imageStream(path: string, body: unknown, onEvent: (event: StreamEvent) => void, expected: number) {
   const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -67,6 +70,9 @@ export const imageApi = {
   startServer: () => request<{ status: string; pid: number | null }>('/api/image/server/start', 'POST'),
   stopServer: () => request<{ status: string; pid: number | null; vram?: { success: boolean; detail?: string } }>('/api/image/server/stop', 'POST'),
   models: () => request<ImageModels>('/api/image/models'),
+  presets: () => request<ImagePromptPreset[]>('/api/image/presets'),
+  savePreset: (data: Pick<ImagePromptPreset, 'name' | 'base_prompt' | 'base_negative_prompt'>) => request<ImagePromptPreset>('/api/image/presets', 'POST', data),
+  deletePreset: (id: number) => request<{ deleted: number }>(`/api/image/presets/${id}`, 'DELETE'),
   dataset: (folder: string) => request<ImageDataset>('/api/image/lora/dataset', 'POST', { folder }),
   datasetImageUrl: (folder: string, filename: string) => `/api/image/lora/dataset/image?${new URLSearchParams({ folder, filename })}`,
   saveCaption: (folder: string, filename: string, caption: string) => request('/api/image/lora/caption', 'PUT', { folder, filename, caption }),
@@ -75,7 +81,7 @@ export const imageApi = {
   trainStatus: () => request<ImageTrainStatus>('/api/image/lora/train/status'),
   stopTrain: () => request<ImageTrainStatus>('/api/image/lora/train/stop', 'POST'),
   generate: (data: ImageGenerateInput, onEvent: (event: StreamEvent) => void) => imageStream('/api/image/generate', data, onEvent, data.batch),
-  upscale: (generation_id: number, onEvent: (event: StreamEvent) => void) => imageStream('/api/image/upscale', { generation_id }, onEvent, 1),
+  upscale: (generation_id: number, onEvent: (event: StreamEvent) => void, prompts?: Pick<ImageGenerateInput, 'prompt' | 'negative_prompt' | 'base_prompt' | 'base_negative_prompt'>) => imageStream('/api/image/upscale', { generation_id, ...prompts }, onEvent, 1),
   history: (query = '') => request<ImageGeneration[]>(`/api/image/history${query.trim() ? `?${new URLSearchParams({ q: query.trim() })}` : ''}`),
   deleteHistory: (id: number, deleteFile = false) => request<{ deleted: number; file_deleted: boolean }>(`/api/image/history/${id}?delete_file=${deleteFile}`, 'DELETE'),
   batchDeleteHistory: (ids: number[], deleteFile = false) => request<{ deleted: number[]; files_deleted: number }>('/api/image/history/batch-delete', 'POST', { ids, delete_file: deleteFile }),

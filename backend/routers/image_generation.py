@@ -46,8 +46,10 @@ class Lora(BaseModel):
 class GenerationInput(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mode: Literal["txt2img", "img2img"]
-    prompt: str = Field(min_length=1, max_length=10000)
+    prompt: str = Field(default="", max_length=10000)
     negative_prompt: str = Field(default="", max_length=10000)
+    base_prompt: str = Field(default="", max_length=10000)
+    base_negative_prompt: str = Field(default="", max_length=10000)
     base_model: str = Field(min_length=1, max_length=512)
     loras: list[Lora] = Field(default_factory=list, max_length=20)
     ratio: Literal["1:1", "16:9", "9:16"] = "1:1"
@@ -66,7 +68,7 @@ class GenerationInput(BaseModel):
         count = int(self.reference_image_base64 is not None) + int(self.reference_generation_id is not None)
         if (self.mode == "img2img" and count != 1) or (self.mode == "txt2img" and count != 0):
             raise ValueError("img2img requires exactly one reference; txt2img requires none")
-        if not self.prompt.strip():
+        if not (self.prompt.strip() or self.base_prompt.strip()):
             raise ValueError("Prompt cannot be blank")
         if self.mode == "img2img" and not 0.05 <= self.denoise <= 1.0:
             raise ValueError("img2img denoise must be between 0.05 and 1.0")
@@ -76,6 +78,10 @@ class GenerationInput(BaseModel):
 class UpscaleInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     generation_id: int = Field(gt=0)
+    prompt: str | None = Field(default=None, max_length=10000)
+    negative_prompt: str | None = Field(default=None, max_length=10000)
+    base_prompt: str | None = Field(default=None, max_length=10000)
+    base_negative_prompt: str | None = Field(default=None, max_length=10000)
 
 
 async def read_json(request: Request, schema):
@@ -171,8 +177,8 @@ def save_generation(store, params: dict, content: bytes):
             connection.row_factory = sqlite3.Row
             with connection:
                 cursor = connection.execute(
-                    "INSERT INTO image_generations (mode, prompt, negative_prompt, base_model, loras_json, width, height, steps, cfg, seed, image_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (params["mode"], params["prompt"], params["negative_prompt"], params["base_model"], json.dumps(params["loras"], ensure_ascii=False), width, height, params["steps"], params["cfg"], params["seed"], str(path.resolve())),
+                    "INSERT INTO image_generations (mode, prompt, negative_prompt, base_prompt, base_negative_prompt, base_model, loras_json, width, height, steps, cfg, seed, image_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (params["mode"], params["prompt"], params["negative_prompt"], params.get("base_prompt", ""), params.get("base_negative_prompt", ""), params["base_model"], json.dumps(params["loras"], ensure_ascii=False), width, height, params["steps"], params["cfg"], params["seed"], str(path.resolve())),
                 )
                 return dict(connection.execute("SELECT * FROM image_generations WHERE id=?", (cursor.lastrowid,)).fetchone())
     except Exception:
@@ -184,7 +190,12 @@ def save_generation(store, params: dict, content: bytes):
 def stream(store, url: str, params: dict, reference: bytes | None = None, upscale: bool = False):
     async def events():
         try:
-            async for kind, payload in comfy_image.generate(url, params, reference, upscale):
+            workflow_params = {**params}
+            for key, base_key in (("prompt", "base_prompt"), ("negative_prompt", "base_negative_prompt")):
+                base = params.get(base_key, "").strip()
+                user = params[key]
+                workflow_params[key] = ", ".join(part for part in (base, user.strip()) if part) if base else user
+            async for kind, payload in comfy_image.generate(url, workflow_params, reference, upscale):
                 if kind == "image":
                     row = save_generation(store, params, payload)
                     yield format_sse_event("complete", {"generation": row, "image_url": f'/api/image/files/{Path(row["image_path"]).name}'})
@@ -238,7 +249,8 @@ async def upscale_image(request: Request):
         if width * height * 4 > MAX_PIXELS:
             raise ValueError("Upscaled image exceeds pixel limit")
         loras = json.loads(row["loras_json"])
-        params = GenerationInput(mode="img2img", prompt=row["prompt"], negative_prompt=row["negative_prompt"], base_model=row["base_model"], loras=loras, steps=row["steps"], cfg=row["cfg"], seed=row["seed"], reference_generation_id=data.generation_id).model_dump()
+        prompt_fields = {key: getattr(data, key) if getattr(data, key) is not None else row[key] for key in ("prompt", "negative_prompt", "base_prompt", "base_negative_prompt")}
+        params = GenerationInput(mode="img2img", **prompt_fields, base_model=row["base_model"], loras=loras, steps=row["steps"], cfg=row["cfg"], seed=row["seed"], reference_generation_id=data.generation_id).model_dump()
     except (ValueError, ValidationError, TypeError) as error:
         raise HTTPException(422, "Invalid source image or generation parameters") from error
     await asyncio.to_thread(unload_ollama_models)
