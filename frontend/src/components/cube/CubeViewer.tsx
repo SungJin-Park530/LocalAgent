@@ -2,6 +2,8 @@ import { useRef } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, RoundedBox } from '@react-three/drei'
 import type { Group } from 'three'
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
+import { ScanEye } from 'lucide-react'
 import { COLORS, FACES, faceAt, rotationForMove, stickerIndex } from './cubeGeometry'
 import type { Face, Position } from './cubeGeometry'
 
@@ -50,14 +52,16 @@ function RotatingLayer({ animation, state, onComplete }: { animation: CubeAnimat
 
 export function CubeViewer({ state, animation, onAnimationComplete }: { state: number[]; animation: CubeAnimation | null; onAnimationComplete: (id: number) => void }) {
   const activeFace = animation?.move[0] as Face | undefined
+  const controls = useRef<OrbitControlsImpl>(null)
   return <div data-ui="cube-viewer" className="cube-viewer">
+    <button data-ui="cube-camera-reset-btn" type="button" className="cube-camera-reset" title="시점 초기화" aria-label="시점 초기화" onClick={() => controls.current?.reset()}><ScanEye size={16} /></button>
     <Canvas camera={{ position: [5.4, 4.5, 6.5], fov: 36 }} dpr={[1, 2]}>
       <ambientLight intensity={1.6} />
       <directionalLight position={[5, 8, 6]} intensity={2.2} />
       <directionalLight position={[-5, -2, -4]} intensity={0.7} />
       {POSITIONS.filter(position => !activeFace || !faceAt(activeFace, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}
       {animation && <RotatingLayer key={animation.id} animation={animation} state={state} onComplete={onAnimationComplete} />}
-      <OrbitControls makeDefault enableDamping minDistance={4.5} maxDistance={14} />
+      <OrbitControls ref={controls} makeDefault enableDamping minDistance={4.5} maxDistance={14} />
     </Canvas>
   </div>
 }

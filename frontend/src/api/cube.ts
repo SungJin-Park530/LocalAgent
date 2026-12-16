@@ -1,9 +1,16 @@
 import { request } from './client'
 
 export type CubeState = number[]
+export interface CubeSolutionSection {
+  id: string
+  title: string
+  moves: string[]
+}
+
 export interface CubeSolution {
   solved: boolean
   moves: string[]
+  sections?: CubeSolutionSection[]
   steps: number
   nodes_expanded: number
   elapsed_ms: number

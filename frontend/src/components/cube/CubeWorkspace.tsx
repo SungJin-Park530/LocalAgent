@@ -8,7 +8,10 @@ import { MarkdownRenderer } from '../common/MarkdownRenderer'
 import { SystemIndicator } from '../layout/SystemIndicator'
 import { CubeViewer } from './CubeViewer'
 import type { CubeAnimation } from './CubeViewer'
-import { FACES, inverseMove, SOLVED_STATE } from './cubeGeometry'
+import { inverseMove, SOLVED_STATE } from './cubeGeometry'
+import { solutionSections } from './solutionSections'
+
+const ROTATION_LAYOUT = [null, 'U', 'B', 'L', 'F', 'R', null, 'D', null]
 
 type Playback = { initial: CubeState; result: CubeSolution }
 type PendingAnimation = { id: number; state: CubeState; step: number | null }
@@ -18,7 +21,7 @@ export function CubeWorkspace() {
   const [depth, setDepth] = useState(8)
   const [solution, setSolution] = useState<Playback | null>(null)
   const [step, setStep] = useState(0)
-  const [speed, setSpeed] = useState<1 | 2>(1)
+  const [speed, setSpeed] = useState(1)
   const [playing, setPlaying] = useState(false)
   const [animation, setAnimation] = useState<CubeAnimation | null>(null)
   const [busy, setBusy] = useState('')
@@ -79,7 +82,7 @@ export function CubeWorkspace() {
     }
     const timer = window.setTimeout(() => {
       startAnimation(solution.result.moves[step], solution.result.step_states[step], step + 1)
-    }, 60)
+    }, 60 / speed)
     return () => window.clearTimeout(timer)
   }, [playing, animation, busy, solution, step, speed])
 
@@ -141,18 +144,18 @@ export function CubeWorkspace() {
           </div>
           <input data-ui="cube-progress" type="range" min={0} max={total} value={step} disabled={!solution || locked || total === 0} onChange={event => seek(Number(event.target.value))} aria-label="풀이 단계" />
           <span data-ui="cube-step-count" className="cube-step-count">{step} / {total}</span>
-          <div data-ui="cube-speed" className="cube-speed" role="group" aria-label="재생 속도">{([1, 2] as const).map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => setSpeed(value)}>{value}x</button>)}</div>
+          <select data-ui="cube-playback-speed-select" className="cube-speed" aria-label="재생 속도" value={speed} onChange={event => setSpeed(Number(event.target.value))}>{[[0.25, '0.25x'], [0.5, '0.5x'], [0.75, '0.75x'], [1, '1.0x'], [1.25, '1.25x'], [1.5, '1.5x'], [2, '2.0x']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
         </div>
       </section>
       <aside data-ui="cube-controls-panel" className="cube-controls-panel">
         <section data-ui="cube-state-controls" className="cube-panel-section"><div className="cube-section-heading"><div><span>01 / CUBE STATE</span><h2>큐브 상태</h2></div></div>
           <div className="cube-scramble-row"><label htmlFor="cube-depth">섞기 깊이</label><select id="cube-depth" data-ui="cube-depth" value={depth} disabled={locked} onChange={event => setDepth(Number(event.target.value))}>{Array.from({ length: 9 }, (_, index) => index + 4).map(value => <option key={value} value={value}>{value}</option>)}</select><button data-ui="cube-scramble-btn" type="button" className="cube-secondary-button" disabled={locked} onClick={() => void scramble()}><Shuffle size={15} />{busy === 'scramble' ? '섞는 중' : '섞기'}</button><button data-ui="cube-reset-btn" type="button" className="cube-icon-button" title="초기화" aria-label="초기화" disabled={locked} onClick={() => { clearSolution(); setError(''); setState([...SOLVED_STATE]) }}><RotateCcw size={16} /></button></div>
-          <div className="cube-control-label">면 회전 <span>시계 / 반시계</span></div><div data-ui="cube-rotation-controls" className="cube-rotation-grid">{FACES.map(face => <div key={face} className="cube-rotation-pair">{[face, `${face}'`].map(move => <button data-ui="cube-move-btn" key={move} type="button" disabled={locked} onClick={() => void turn(move)}>{move}</button>)}</div>)}</div>
+          <div className="cube-control-label">면 회전 <span>시계 / 반시계</span></div><div data-ui="cube-rotation-controls" className="cube-rotation-grid">{ROTATION_LAYOUT.map((face, index) => face ? <div key={face} className="cube-rotation-pair">{[face, `${face}'`].map(move => <button data-ui="cube-move-btn" key={move} type="button" disabled={locked} onClick={() => void turn(move)}>{move}</button>)}</div> : <div key={`empty-${index}`} aria-hidden="true" />)}</div>
         </section>
         <section data-ui="cube-solution-panel" className="cube-panel-section"><div className="cube-section-heading"><div><span>02 / AI SOLVER</span><h2>풀이 수순</h2></div>{solution && <span className="cube-meta">{total} MOVES</span>}</div>
           <button data-ui="cube-solve-btn" type="button" className="cube-primary-button" disabled={locked} onClick={() => void solve()}><Sparkles size={16} />{busy === 'solve' ? '풀이 계산 중...' : 'AI 풀이 실행'}</button>
           {notice && <p className="cube-notice" role="status">{notice}</p>}
-          <div data-ui="cube-timeline" className="cube-timeline">{solution?.result.moves.map((move, index) => <button key={index} type="button" disabled={locked} aria-label={`${index + 1}번째 수 ${move}`} aria-current={step === index + 1 ? 'step' : undefined} onClick={() => seek(index + 1)}><span>{String(index + 1).padStart(2, '0')}</span><strong>{move}</strong></button>)}</div>
+          <div data-ui="cube-timeline" className="cube-timeline">{solution && solutionSections(solution.result).map(section => <section data-ui="cube-timeline-section" key={section.id} className="cube-timeline-section"><h3>{section.title}</h3><div className="cube-timeline-moves">{section.moves.map((move, index) => { const moveStep = section.start + index + 1; return <button key={moveStep} type="button" disabled={locked} aria-label={`${moveStep}번째 수 ${move}`} aria-current={step === moveStep ? 'step' : undefined} onClick={() => seek(moveStep)}><span>{String(moveStep).padStart(2, '0')}</span><strong>{move}</strong></button> })}</div></section>)}</div>
         </section>
         <section data-ui="cube-explanation-panel" className="cube-panel-section cube-explanation-panel"><div className="cube-section-heading"><div><span>03 / LOCAL COACH</span><h2>단계별 해설</h2></div></div>
           <textarea data-ui="cube-explain-question" value={question} onChange={event => setQuestion(event.target.value)} maxLength={2000} disabled={locked} placeholder="추가 질문 (선택)" aria-label="해설 추가 질문" rows={2} />
