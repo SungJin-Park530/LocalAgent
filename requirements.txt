@@ -5,6 +5,7 @@ fastapi
 uvicorn
 pydantic
 numpy
+torch
 anyio
 psutil
 nvidia-ml-py

@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.access_log import configure_access_log
-from backend.routers import chat, coding, image, image_generation, image_lora, messages, system
+from backend.routers import chat, coding, cube, image, image_generation, image_lora, messages, system
 
 
 configure_access_log()
@@ -22,3 +22,4 @@ app.include_router(messages.router)
 app.include_router(image.router)
 app.include_router(image_generation.router)
 app.include_router(image_lora.router)
+app.include_router(cube.router)
