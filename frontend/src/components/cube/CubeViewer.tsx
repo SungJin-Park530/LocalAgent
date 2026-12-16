@@ -6,6 +6,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { ScanEye } from 'lucide-react'
 import { COLORS, FACES, faceAt, rotationForMove, stickerIndex } from './cubeGeometry'
 import type { Face, Position } from './cubeGeometry'
+import { CAMERA_POSITION, resetCameraView } from './cameraView'
 
 const FACE_TRANSFORMS: Record<Face, { position: Position; rotation: Position }> = {
   U: { position: [0, 0.486, 0], rotation: [-Math.PI / 2, 0, 0] },
@@ -54,8 +55,8 @@ export function CubeViewer({ state, animation, onAnimationComplete }: { state: n
   const activeFace = animation?.move[0] as Face | undefined
   const controls = useRef<OrbitControlsImpl>(null)
   return <div data-ui="cube-viewer" className="cube-viewer">
-    <button data-ui="cube-camera-reset-btn" type="button" className="cube-camera-reset" title="시점 초기화" aria-label="시점 초기화" onClick={() => controls.current?.reset()}><ScanEye size={16} /></button>
-    <Canvas camera={{ position: [5.4, 4.5, 6.5], fov: 36 }} dpr={[1, 2]}>
+    <button data-ui="cube-camera-reset-btn" type="button" className="cube-camera-reset" title="시점 초기화" aria-label="시점 초기화" onClick={() => { if (controls.current) resetCameraView(controls.current) }}><ScanEye size={16} /></button>
+    <Canvas camera={{ position: CAMERA_POSITION, fov: 36 }} dpr={[1, 2]}>
       <ambientLight intensity={1.6} />
       <directionalLight position={[5, 8, 6]} intensity={2.2} />
       <directionalLight position={[-5, -2, -4]} intensity={0.7} />
