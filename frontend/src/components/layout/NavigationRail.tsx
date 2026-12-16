@@ -1,7 +1,7 @@
 import type { SVGProps } from 'react'
 import { Activity, Bot, Box, Code2, Image, MessageSquare, PenTool, Presentation } from 'lucide-react'
 
-export type Mode = 'dashboard' | 'chat' | 'code' | 'image'
+export type Mode = 'dashboard' | 'chat' | 'code' | 'image' | 'cube'
 
 export interface NavigationRailProps {
   mode: Mode
@@ -27,7 +27,7 @@ export function NavigationRail({ mode, onModeChange }: NavigationRailProps) {
     { id: 'image', label: '이미지', icon: Image, mode: 'image' as const },
     { id: 'ppt', label: 'PPT', icon: Presentation, mode: null },
     { id: 'svg', label: 'SVG에디터', icon: PenTool, mode: null },
-    { id: 'rubiks', label: '루빅스 큐빅 풀이 모델', icon: Box, mode: null },
+    { id: 'rubiks', label: '큐브', icon: Box, mode: 'cube' as const },
     { id: 'bot', label: '봇', icon: Bot, mode: null },
   ]
 

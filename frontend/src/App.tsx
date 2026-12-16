@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { ChatWorkspace } from './components/chat/ChatWorkspace'
 import { CodingWorkspace } from './components/coding/CodingWorkspace'
 import { NavigationRail } from './components/layout/NavigationRail'
@@ -9,6 +9,8 @@ import { useSystemMetricsStream } from './hooks/useSystemMetricsStream'
 import { useAiRuntime } from './hooks/useAiRuntime'
 import { SystemContext } from './hooks/systemContext'
 import { SystemDashboard } from './components/dashboard/SystemDashboard'
+
+const CubeWorkspace = lazy(() => import('./components/cube/CubeWorkspace').then(module => ({ default: module.CubeWorkspace })))
 
 export default function App() {
   const [mode, setMode] = useState<Mode>('chat')
@@ -31,6 +33,7 @@ export default function App() {
       <div hidden={mode !== 'chat'} className="h-full"><ChatWorkspace health={health} /></div>
       {visitedCode && <div hidden={mode !== 'code'} className="h-full"><CodingWorkspace health={health} /></div>}
       {visitedImage && <div hidden={mode !== 'image'} className="h-full"><ImageWorkspace /></div>}
+      {mode === 'cube' && <Suspense fallback={<div className="p-6 text-sm text-slate-500">큐브를 불러오는 중...</div>}><CubeWorkspace /></Suspense>}
     </div>
   </div></SystemContext.Provider>
 }

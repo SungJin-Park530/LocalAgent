@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react'
+import { Box, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Pause, Play, RotateCcw, Shuffle, Sparkles } from 'lucide-react'
+import { cubeApi } from '../../api/cube'
+import type { CubeSolution, CubeState } from '../../api/cube'
+import type { MessageFeedback } from '../../types'
+import { MessageActionBar } from '../chat/MessageActionBar'
+import { MarkdownRenderer } from '../common/MarkdownRenderer'
+import { SystemIndicator } from '../layout/SystemIndicator'
+import { CubeViewer } from './CubeViewer'
+import type { CubeAnimation } from './CubeViewer'
+import { FACES, inverseMove, SOLVED_STATE } from './cubeGeometry'
+
+type Playback = { initial: CubeState; result: CubeSolution }
+type PendingAnimation = { id: number; state: CubeState; step: number | null }
+
+export function CubeWorkspace() {
+  const [state, setState] = useState<CubeState>(SOLVED_STATE)
+  const [depth, setDepth] = useState(8)
+  const [solution, setSolution] = useState<Playback | null>(null)
+  const [step, setStep] = useState(0)
+  const [speed, setSpeed] = useState<1 | 2>(1)
+  const [playing, setPlaying] = useState(false)
+  const [animation, setAnimation] = useState<CubeAnimation | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [question, setQuestion] = useState('')
+  const [explanation, setExplanation] = useState('')
+  const [feedback, setFeedback] = useState<MessageFeedback>(null)
+  const pending = useRef<PendingAnimation | null>(null)
+  const sequence = useRef(0)
+  const locked = Boolean(busy || animation || playing)
+  const total = solution?.result.moves.length ?? 0
+
+  function clearSolution() {
+    setSolution(null)
+    setStep(0)
+    setPlaying(false)
+    setExplanation('')
+    setFeedback(null)
+    setNotice('')
+  }
+
+  function startAnimation(move: string, nextState: CubeState, nextStep: number | null) {
+    const id = ++sequence.current
+    pending.current = { id, state: nextState, step: nextStep }
+    setAnimation({ id, move, duration: 0.42 / speed })
+  }
+
+  function finishAnimation(id: number) {
+    const current = pending.current
+    if (!current || current.id !== id) return
+    pending.current = null
+    setState(current.state)
+    if (current.step !== null) setStep(current.step)
+    setAnimation(null)
+  }
+
+  function seek(next: number) {
+    if (!solution || animation || busy) return
+    setPlaying(false)
+    setStep(next)
+    setState(next === 0 ? solution.initial : solution.result.step_states[next - 1])
+  }
+
+  function advance(next: number) {
+    if (!solution || animation || busy || next < 0 || next > total || next === step) return
+    const forward = next > step
+    const move = forward ? solution.result.moves[step] : inverseMove(solution.result.moves[step - 1])
+    const nextState = next === 0 ? solution.initial : solution.result.step_states[next - 1]
+    startAnimation(move, nextState, next)
+  }
+
+  useEffect(() => {
+    if (!playing || animation || busy || !solution) return
+    if (step >= solution.result.moves.length) {
+      const timer = window.setTimeout(() => setPlaying(false), 0)
+      return () => window.clearTimeout(timer)
+    }
+    const timer = window.setTimeout(() => {
+      startAnimation(solution.result.moves[step], solution.result.step_states[step], step + 1)
+    }, 60)
+    return () => window.clearTimeout(timer)
+  }, [playing, animation, busy, solution, step, speed])
+
+  async function scramble() {
+    setBusy('scramble'); setError('')
+    try {
+      const result = await cubeApi.scramble(depth)
+      clearSolution(); setState(result.state)
+      setNotice(`섞기: ${result.scramble_moves.join(' ')}`)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy('') }
+  }
+
+  async function turn(move: string) {
+    setBusy('turn'); setError('')
+    try {
+      const result = await cubeApi.applyMoves(state, [move])
+      clearSolution()
+      startAnimation(move, result.state, null)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy('') }
+  }
+
+  async function solve() {
+    setBusy('solve'); setError(''); setNotice(''); setPlaying(false)
+    try {
+      const result = await cubeApi.solve(state)
+      setExplanation(''); setFeedback(null)
+      if (!result.solved) { setSolution(null); setStep(0); setNotice(`탐색 제한 내 해법을 찾지 못했습니다. (${result.nodes_expanded.toLocaleString()}개 노드)`); return }
+      setSolution({ initial: [...state], result }); setStep(0)
+      setNotice(result.steps ? `${result.steps}수 · ${result.nodes_expanded.toLocaleString()}개 노드 · ${(result.elapsed_ms / 1000).toFixed(2)}초` : '이미 완성된 상태입니다.')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy('') }
+  }
+
+  async function explain() {
+    if (!solution) return
+    setBusy('explain'); setError('')
+    try {
+      const result = await cubeApi.explain(solution.initial, solution.result.moves, question.trim())
+      setExplanation(result.explanation); setFeedback(null)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy('') }
+  }
+
+  return <main data-ui="cube-workspace" className="cube-workspace">
+    <header data-ui="cube-header" className="cube-header"><div className="cube-title"><Box size={18} /><h1>큐브</h1><span>RUBIK'S CUBE</span></div><SystemIndicator /></header>
+    {error && <div data-ui="cube-error" role="alert" className="cube-error"><span>{error}</span><button type="button" onClick={() => setError('')}>닫기</button></div>}
+    <div data-ui="cube-layout" className="cube-layout">
+      <section data-ui="cube-stage" className="cube-stage" aria-label="3D 큐브">
+        <div className="cube-stage-main"><div className="cube-stage-label"><span>INTERACTIVE CUBE</span><strong>3 × 3 × 3</strong></div><CubeViewer state={state} animation={animation} onAnimationComplete={finishAnimation} /><div className="cube-stage-bottom"><span className="cube-status-dot" />{state.every((color, index) => color === SOLVED_STATE[index]) ? '완성된 큐브' : '큐브 상태'}</div></div>
+        <div data-ui="cube-playback" className="cube-playback">
+          <div className="cube-playback-buttons">
+            <button type="button" title="처음으로" aria-label="처음으로" disabled={!solution || locked || step === 0} onClick={() => seek(0)}><ChevronsLeft size={17} /></button>
+            <button type="button" title="이전 수" aria-label="이전 수" disabled={!solution || locked || step === 0} onClick={() => advance(step - 1)}><ChevronLeft size={17} /></button>
+            <button data-ui="cube-play-toggle" type="button" title={playing ? '일시정지' : '재생'} aria-label={playing ? '일시정지' : '재생'} disabled={!solution || !!busy || (!playing && (!!animation || step === total))} onClick={() => setPlaying(!playing)} className="cube-play-button">{playing ? <Pause size={17} /> : <Play size={17} />}</button>
+            <button type="button" title="다음 수" aria-label="다음 수" disabled={!solution || locked || step === total} onClick={() => advance(step + 1)}><ChevronRight size={17} /></button>
+            <button type="button" title="끝으로" aria-label="끝으로" disabled={!solution || locked || step === total} onClick={() => seek(total)}><ChevronsRight size={17} /></button>
+          </div>
+          <input data-ui="cube-progress" type="range" min={0} max={total} value={step} disabled={!solution || locked || total === 0} onChange={event => seek(Number(event.target.value))} aria-label="풀이 단계" />
+          <span data-ui="cube-step-count" className="cube-step-count">{step} / {total}</span>
+          <div data-ui="cube-speed" className="cube-speed" role="group" aria-label="재생 속도">{([1, 2] as const).map(value => <button key={value} type="button" aria-pressed={speed === value} onClick={() => setSpeed(value)}>{value}x</button>)}</div>
+        </div>
+      </section>
+      <aside data-ui="cube-controls-panel" className="cube-controls-panel">
+        <section data-ui="cube-state-controls" className="cube-panel-section"><div className="cube-section-heading"><div><span>01 / CUBE STATE</span><h2>큐브 상태</h2></div></div>
+          <div className="cube-scramble-row"><label htmlFor="cube-depth">섞기 깊이</label><select id="cube-depth" data-ui="cube-depth" value={depth} disabled={locked} onChange={event => setDepth(Number(event.target.value))}>{Array.from({ length: 9 }, (_, index) => index + 4).map(value => <option key={value} value={value}>{value}</option>)}</select><button data-ui="cube-scramble-btn" type="button" className="cube-secondary-button" disabled={locked} onClick={() => void scramble()}><Shuffle size={15} />{busy === 'scramble' ? '섞는 중' : '섞기'}</button><button data-ui="cube-reset-btn" type="button" className="cube-icon-button" title="초기화" aria-label="초기화" disabled={locked} onClick={() => { clearSolution(); setError(''); setState([...SOLVED_STATE]) }}><RotateCcw size={16} /></button></div>
+          <div className="cube-control-label">면 회전 <span>시계 / 반시계</span></div><div data-ui="cube-rotation-controls" className="cube-rotation-grid">{FACES.map(face => <div key={face} className="cube-rotation-pair">{[face, `${face}'`].map(move => <button data-ui="cube-move-btn" key={move} type="button" disabled={locked} onClick={() => void turn(move)}>{move}</button>)}</div>)}</div>
+        </section>
+        <section data-ui="cube-solution-panel" className="cube-panel-section"><div className="cube-section-heading"><div><span>02 / AI SOLVER</span><h2>풀이 수순</h2></div>{solution && <span className="cube-meta">{total} MOVES</span>}</div>
+          <button data-ui="cube-solve-btn" type="button" className="cube-primary-button" disabled={locked} onClick={() => void solve()}><Sparkles size={16} />{busy === 'solve' ? '풀이 계산 중...' : 'AI 풀이 실행'}</button>
+          {notice && <p className="cube-notice" role="status">{notice}</p>}
+          <div data-ui="cube-timeline" className="cube-timeline">{solution?.result.moves.map((move, index) => <button key={index} type="button" disabled={locked} aria-label={`${index + 1}번째 수 ${move}`} aria-current={step === index + 1 ? 'step' : undefined} onClick={() => seek(index + 1)}><span>{String(index + 1).padStart(2, '0')}</span><strong>{move}</strong></button>)}</div>
+        </section>
+        <section data-ui="cube-explanation-panel" className="cube-panel-section cube-explanation-panel"><div className="cube-section-heading"><div><span>03 / LOCAL COACH</span><h2>단계별 해설</h2></div></div>
+          <textarea data-ui="cube-explain-question" value={question} onChange={event => setQuestion(event.target.value)} maxLength={2000} disabled={locked} placeholder="추가 질문 (선택)" aria-label="해설 추가 질문" rows={2} />
+          <button data-ui="cube-explain-btn" type="button" className="cube-secondary-button cube-explain-button" disabled={!solution || locked} onClick={() => void explain()}><Sparkles size={15} />{busy === 'explain' ? '해설 생성 중...' : '해법 해설 생성'}</button>
+          {explanation && <div data-ui="cube-explanation-result" className="cube-explanation-result"><MarkdownRenderer content={explanation} /><MessageActionBar messageId="cube-explanation" role="assistant" content={explanation} feedback={feedback} onFeedbackChange={setFeedback} onRegenerate={() => void explain()} disabled={locked} /></div>}
+        </section>
+      </aside>
+    </div>
+  </main>
+}
