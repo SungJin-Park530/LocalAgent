@@ -11,6 +11,8 @@ import type { CubeAnimation } from './CubeViewer'
 import { COLORS, FACES, IDENTITY_ORIENTATION, inverseMove, orientedMove, orientedState, rotateOrientation, SOLVED_STATE } from './cubeGeometry'
 import type { Face } from './cubeGeometry'
 import { solutionSections } from './solutionSections'
+import { TimelineTrack } from './TimelineTrack'
+import { scrubPosition } from './scrubProgress'
 
 const ROTATION_LAYOUT = [null, 'U', 'B', 'L', 'F', 'R', null, 'D', null]
 const SOLVER_METHODS: { value: CubeSolverMethod; label: string; disabled: boolean }[] = [
@@ -32,6 +34,7 @@ export function CubeWorkspace() {
   const [explainOpen, setExplainOpen] = useState(false)
   const [solution, setSolution] = useState<Playback | null>(null)
   const [step, setStep] = useState(0)
+  const [scrubProgress, setScrubProgress] = useState<number | null>(null)
   const [speed, setSpeed] = useState(1)
   const [playing, setPlaying] = useState(false)
   const [animation, setAnimation] = useState<CubeAnimation | null>(null)
@@ -43,13 +46,23 @@ export function CubeWorkspace() {
   const [feedback, setFeedback] = useState<MessageFeedback>(null)
   const pending = useRef<PendingAnimation | null>(null)
   const sequence = useRef(0)
-  const locked = Boolean(busy || animation || playing)
+  const scrubValue = useRef(0)
+  const snapFrame = useRef<number | null>(null)
+  const locked = Boolean(busy || animation || playing || scrubProgress !== null)
   const total = solution?.result.moves.length ?? 0
-  const displayState = orientedState(state, orientation)
+  const position = scrubPosition(scrubProgress ?? step, total)
+  const baseIndex = position.base
+  const scrubState = solution && scrubProgress !== null ? (baseIndex === 0 ? solution.initial : solution.result.step_states[baseIndex - 1]) : state
+  const displayState = orientedState(scrubState, orientation)
+  const fraction = position.fraction
+  const scrub = solution && baseIndex < total && fraction > 0 ? { move: orientedMove(solution.result.moves[baseIndex], orientation, false), fraction } : null
+
+  useEffect(() => () => { if (snapFrame.current !== null) cancelAnimationFrame(snapFrame.current) }, [])
 
   function clearSolution() {
     setSolution(null)
     setStep(0)
+    setScrubProgress(null)
     setPlaying(false)
     setExplanation('')
     setFeedback(null)
@@ -74,8 +87,43 @@ export function CubeWorkspace() {
   function seek(next: number) {
     if (!solution || animation || busy) return
     setPlaying(false)
+    setScrubProgress(null)
     setStep(next)
     setState(next === 0 ? solution.initial : solution.result.step_states[next - 1])
+  }
+
+  function beginScrub() {
+    if (!solution || busy || (animation && pending.current?.step === null)) return
+    if (snapFrame.current !== null) cancelAnimationFrame(snapFrame.current)
+    snapFrame.current = null
+    setPlaying(false)
+    pending.current = null
+    setAnimation(null)
+    scrubValue.current = scrubProgress ?? step
+    setScrubProgress(scrubValue.current)
+  }
+
+  function updateScrub(value: number) {
+    scrubValue.current = scrubPosition(value, total).value
+    setScrubProgress(scrubValue.current)
+  }
+
+  function finishScrub() {
+    if (!solution || scrubProgress === null || snapFrame.current !== null) return
+    const from = scrubValue.current
+    const target = scrubPosition(from, total).nearest
+    const start = performance.now()
+    function animate(now: number) {
+      const progress = Math.min((now - start) / 140, 1)
+      const eased = 1 - (1 - progress) ** 3
+      setScrubProgress(from + (target - from) * eased)
+      if (progress < 1) { snapFrame.current = requestAnimationFrame(animate); return }
+      snapFrame.current = null
+      setState(target === 0 ? solution!.initial : solution!.result.step_states[target - 1])
+      setStep(target)
+      setScrubProgress(null)
+    }
+    snapFrame.current = requestAnimationFrame(animate)
   }
 
   function advance(next: number) {
@@ -151,17 +199,19 @@ export function CubeWorkspace() {
     {error && <div data-ui="cube-error" role="alert" className="cube-error"><span>{error}</span><button type="button" onClick={() => setError('')}>닫기</button></div>}
     <div data-ui="cube-layout" className="cube-layout" data-explain-open={explainOpen}>
       <section data-ui="cube-stage" className="cube-stage" aria-label="3D 큐브">
-        <div className="cube-stage-main"><div className="cube-stage-label"><span>INTERACTIVE CUBE</span><strong>3 × 3 × 3</strong></div><CubeViewer state={displayState} animation={animation} onAnimationComplete={finishAnimation} cameraLocked={cameraLocked} onCameraLockChange={setCameraLocked} hoverMove={hoverMove} /><div className="cube-stage-bottom"><span className="cube-status-dot" />{state.every((color, index) => color === SOLVED_STATE[index]) ? '완성된 큐브' : '큐브 상태'}</div></div>
+        <div className="cube-stage-main"><div className="cube-stage-label"><span>INTERACTIVE CUBE</span><strong>3 × 3 × 3</strong></div><CubeViewer state={displayState} animation={animation} scrub={scrub} onAnimationComplete={finishAnimation} cameraLocked={cameraLocked} onCameraLockChange={setCameraLocked} hoverMove={hoverMove} /><div className="cube-stage-bottom"><span className="cube-status-dot" />{scrubState.every((color, index) => color === SOLVED_STATE[index]) && !scrub ? '완성된 큐브' : '큐브 상태'}</div></div>
         <div data-ui="cube-playback" className="cube-playback">
           <div className="cube-playback-buttons">
             <button type="button" title="처음으로" aria-label="처음으로" disabled={!solution || locked || step === 0} onClick={() => seek(0)}><ChevronsLeft size={17} /></button>
             <button type="button" title="이전 수" aria-label="이전 수" disabled={!solution || locked || step === 0} onClick={() => advance(step - 1)}><ChevronLeft size={17} /></button>
-            <button data-ui="cube-play-toggle" type="button" title={playing ? '일시정지' : '재생'} aria-label={playing ? '일시정지' : '재생'} disabled={!solution || !!busy || (!playing && (!!animation || step === total))} onClick={() => setPlaying(!playing)} className="cube-play-button">{playing ? <Pause size={17} /> : <Play size={17} />}</button>
+            <button data-ui="cube-play-toggle" type="button" title={playing ? '일시정지' : '재생'} aria-label={playing ? '일시정지' : '재생'} disabled={!solution || !!busy || scrubProgress !== null || (!playing && (!!animation || step === total))} onClick={() => setPlaying(!playing)} className="cube-play-button">{playing ? <Pause size={17} /> : <Play size={17} />}</button>
             <button type="button" title="다음 수" aria-label="다음 수" disabled={!solution || locked || step === total} onClick={() => advance(step + 1)}><ChevronRight size={17} /></button>
             <button type="button" title="끝으로" aria-label="끝으로" disabled={!solution || locked || step === total} onClick={() => seek(total)}><ChevronsRight size={17} /></button>
           </div>
-          <input data-ui="cube-progress" type="range" min={0} max={total} value={step} disabled={!solution || locked || total === 0} onChange={event => seek(Number(event.target.value))} aria-label="풀이 단계" />
-          <span data-ui="cube-step-count" className="cube-step-count">{step} / {total}</span>
+          <TimelineTrack moves={solution?.result.moves.map(move => orientedMove(move, orientation, false)) ?? []} sections={solution ? solutionSections(solution.result) : []} progress={scrubProgress ?? step}>
+            <input data-ui="cube-progress" type="range" min={0} max={total} step={0.01} value={scrubProgress ?? step} disabled={!solution || !!busy || total === 0 || (!!animation && pending.current?.step === null)} onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); beginScrub() }} onPointerUp={finishScrub} onPointerCancel={finishScrub} onBlur={finishScrub} onChange={event => updateScrub(Number(event.target.value))} onKeyDown={event => { if (['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? total : Math.max(0, Math.min(total, step + (event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 1))); beginScrub(); updateScrub(next) } }} onKeyUp={finishScrub} aria-label="풀이 단계" />
+          </TimelineTrack>
+          <span data-ui="cube-step-count" className="cube-step-count">{baseIndex} / {total}</span>
           <select data-ui="cube-playback-speed-select" className="cube-speed" aria-label="재생 속도" value={speed} onChange={event => setSpeed(Number(event.target.value))}>{[[0.25, '0.25x'], [0.5, '0.5x'], [0.75, '0.75x'], [1, '1.0x'], [1.25, '1.25x'], [1.5, '1.5x'], [2, '2.0x']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
         </div>
       </section>

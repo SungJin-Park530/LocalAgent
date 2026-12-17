@@ -66,7 +66,17 @@ textarea { resize: none; }
 .cube-playback-buttons button:disabled, .cube-panel-section button:disabled { opacity: .4; }
 .cube-playback-buttons .cube-play-button { width: 34px; background: #168b79; color: #fff; }
 .cube-playback-buttons .cube-play-button:hover:not(:disabled) { background: #117461; color: white; }
-.cube-playback input { min-width: 24px; flex: 1; accent-color: #168b79; }
+.cube-progress-track { position: relative; min-width: 24px; flex: 1; padding-top: 34px; }
+.cube-progress-track input { position: relative; z-index: 1; display: block; width: 100%; margin: 0; accent-color: #168b79; }
+.cube-track-annotations { position: absolute; inset: 0 8px 0; overflow: hidden; pointer-events: none; }
+.cube-track-marker { position: absolute; top: 23px; bottom: 1px; border-left: 1px solid #b8cbc5; }
+.cube-track-marker.cube-track-end { left: 100%; }
+.cube-track-marker span { position: absolute; bottom: 17px; left: 0; transform: translateX(-50%); color: #77918b; font-size: 10px; white-space: nowrap; }
+.cube-track-marker.active { border-left-color: #168b79; }
+.cube-track-marker.active span { color: #087762; font-weight: 700; }
+.cube-track-section { position: absolute; top: 31px; bottom: 2px; border-left: 1px solid #8abbb0; background: #d7eee7; opacity: .8; }
+.cube-track-section-1 { background: #e9e9d8; }
+.cube-track-section span { position: absolute; top: -31px; left: 2px; max-width: 100%; overflow: hidden; color: #5a7770; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .cube-step-count { min-width: 44px; color: #5d7472; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 .cube-speed { width: 68px; height: 30px; flex: none; border: 1px solid #dbe8e4; border-radius: 4px; background: #fff; padding: 0 4px; color: #137b68; font-size: 11px; font-weight: 700; }
 .cube-controls-panel { min-width: 0; overflow-y: auto; border-left: 1px solid #dce7e4; background: white; }

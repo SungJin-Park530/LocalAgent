@@ -27,6 +27,7 @@ for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <
 }
 
 export interface CubeAnimation { move: string; duration: number; id: number }
+export interface CubeScrub { move: string; fraction: number }
 
 const GUIDE_ARC = Math.PI * 1.5
 const GUIDE_BODY = new TorusGeometry(0.92, 0.045, 10, 48, GUIDE_ARC)
@@ -125,8 +126,16 @@ function RotatingLayer({ animation, state, onComplete }: { animation: CubeAnimat
   return <group ref={group}>{POSITIONS.filter(position => faceAt(face, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
 }
 
-export function CubeViewer({ state, animation, onAnimationComplete, cameraLocked, onCameraLockChange, hoverMove }: { state: number[]; animation: CubeAnimation | null; onAnimationComplete: (id: number) => void; cameraLocked: boolean; onCameraLockChange: (value: boolean) => void; hoverMove: string | null }) {
-  const activeFace = animation?.move[0] as Face | undefined
+function ScrubLayer({ scrub, state }: { scrub: CubeScrub; state: number[] }) {
+  const face = scrub.move[0] as Face
+  const { axis, angle } = rotationForMove(scrub.move)
+  const rotation: Position = [0, 0, 0]
+  rotation[axis === 'x' ? 0 : axis === 'y' ? 1 : 2] = angle * scrub.fraction
+  return <group rotation={rotation}>{POSITIONS.filter(position => faceAt(face, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
+}
+
+export function CubeViewer({ state, animation, scrub = null, onAnimationComplete, cameraLocked, onCameraLockChange, hoverMove }: { state: number[]; animation: CubeAnimation | null; scrub?: CubeScrub | null; onAnimationComplete: (id: number) => void; cameraLocked: boolean; onCameraLockChange: (value: boolean) => void; hoverMove: string | null }) {
+  const activeFace = (scrub?.move ?? animation?.move)?.[0] as Face | undefined
   const controls = useRef<OrbitControlsImpl>(null)
   const [options, setOptions] = useState(readVisualOptions)
   useEffect(() => {
@@ -143,7 +152,7 @@ export function CubeViewer({ state, animation, onAnimationComplete, cameraLocked
       <directionalLight position={[5, 8, 6]} intensity={2.2} />
       <directionalLight position={[-5, -2, -4]} intensity={0.7} />
       {POSITIONS.filter(position => !activeFace || !faceAt(activeFace, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}
-      {animation && <RotatingLayer key={animation.id} animation={animation} state={state} onComplete={onAnimationComplete} />}
+      {scrub ? <ScrubLayer scrub={scrub} state={state} /> : animation && <RotatingLayer key={animation.id} animation={animation} state={state} onComplete={onAnimationComplete} />}
       {options.projections && FACES.map(face => <ProjectionPlane key={face} face={face} state={state} move={hoverMove} options={options} />)}
       {options.arrows && hoverMove && <RotationGuide face={hoverMove[0] as Face} move={hoverMove} distance={1.70} options={options} />}
       <OrbitControls ref={controls} makeDefault enableDamping enabled={!cameraLocked} minDistance={4.5} maxDistance={14} />
