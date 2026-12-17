@@ -35,8 +35,24 @@ textarea { resize: none; }
 .cube-stage-main { position: relative; min-height: 0; flex: 1; overflow: hidden; background-color: #edf4f2; background-image: linear-gradient(#d5e4e0 1px, transparent 1px), linear-gradient(90deg, #d5e4e0 1px, transparent 1px); background-size: 32px 32px; }
 .cube-viewer { position: absolute; inset: 0; }
 .cube-viewer canvas { display: block; touch-action: none; }
-.cube-camera-reset { position: absolute; z-index: 2; top: 20px; right: 20px; display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #d6e5e0; border-radius: 4px; background: #fff; color: #52736a; }
+.cube-viewer-controls { position: absolute; z-index: 2; top: 20px; right: 20px; display: flex; gap: 5px; }
+.cube-camera-reset { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #d6e5e0; border-radius: 4px; background: #fff; color: #52736a; }
 .cube-camera-reset:hover { background: #edf8f4; color: #117461; }
+.cube-camera-reset[aria-pressed="true"] { border-color: #87c6b7; background: #e5f5ef; color: #117461; }
+.cube-options-wrap { position: relative; }
+.cube-options-panel { position: absolute; top: 42px; right: 0; width: min(250px, calc(100vw - 100px)); max-height: min(420px, calc(100dvh - 150px)); overflow-y: auto; border: 1px solid #d6e5e0; border-radius: 6px; background: #fff; padding: 14px; color: #405c57; box-shadow: 0 8px 24px #1c3e3524; font-size: 12px; }
+.cube-options-panel h2 { margin: 0 0 12px; color: #263f43; font-size: 13px; font-weight: 700; }
+.cube-options-row { display: flex; min-height: 34px; align-items: center; justify-content: space-between; gap: 12px; }
+.cube-options-row input, .cube-options-slider input { accent-color: #168b79; }
+.cube-options-slider { display: block; padding: 8px 0; }
+.cube-options-slider span { display: flex; justify-content: space-between; }
+.cube-options-slider output { color: #168b79; font-variant-numeric: tabular-nums; }
+.cube-options-slider input { display: block; width: 100%; margin-top: 9px; }
+.cube-options-colors { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+.cube-options-colors div { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.cube-options-colors button { width: 25px; height: 25px; border: 1px solid #cad7d3; border-radius: 50%; }
+.cube-options-colors button[aria-pressed="true"] { outline: 2px solid #168b79; outline-offset: 2px; }
+.cube-options-colors input { width: 28px; height: 28px; padding: 0; border: 1px solid #cad7d3; background: #fff; }
 .cube-stage-label, .cube-stage-bottom { position: absolute; z-index: 1; pointer-events: none; }
 .cube-stage-label { top: 24px; left: 26px; display: flex; flex-direction: column; gap: 5px; }
 .cube-stage-label span, .cube-section-heading span { color: #809895; font-size: 10px; font-weight: 700; }
