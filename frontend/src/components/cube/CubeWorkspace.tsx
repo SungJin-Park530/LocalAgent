@@ -10,7 +10,7 @@ import { CubeViewer } from './CubeViewer'
 import type { CubeAnimation } from './CubeViewer'
 import { COLORS, FACES, IDENTITY_ORIENTATION, inverseMove, orientedMove, orientedState, rotateOrientation, SOLVED_STATE } from './cubeGeometry'
 import type { Face } from './cubeGeometry'
-import { solutionSections } from './solutionSections'
+import { sectionLabel, solutionSections } from './solutionSections'
 import { TimelineTrack } from './TimelineTrack'
 import { scrubPosition } from './scrubProgress'
 
@@ -36,6 +36,7 @@ export function CubeWorkspace() {
   const [solveOrientation, setSolveOrientation] = useState<CubeSolveOrientation>('yellow_top')
   const [explainOpen, setExplainOpen] = useState(false)
   const [solution, setSolution] = useState<Playback | null>(null)
+  const [scrambleMoves, setScrambleMoves] = useState<string[] | null>(null)
   const [step, setStep] = useState(0)
   const [scrubProgress, setScrubProgress] = useState<number | null>(null)
   const [speed, setSpeed] = useState(1)
@@ -61,6 +62,27 @@ export function CubeWorkspace() {
   const scrub = solution && baseIndex < total && fraction > 0 ? { move: orientedMove(solution.result.moves[baseIndex], orientation, false), fraction } : null
 
   useEffect(() => () => { if (snapFrame.current !== null) cancelAnimationFrame(snapFrame.current) }, [])
+
+  useEffect(() => {
+    function handleTimelineKeyDown(event: KeyboardEvent) {
+      if (!solution || event.altKey || event.ctrlKey || event.metaKey) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return
+
+      if (event.code === 'Space' || event.key === ' ') {
+        event.preventDefault()
+        if (busy || scrubProgress !== null || (!playing && (animation || step === total))) return
+        setPlaying(!playing)
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault()
+        if (locked) return
+        advance(step + (event.key === 'ArrowLeft' ? -1 : 1))
+      }
+    }
+
+    window.addEventListener('keydown', handleTimelineKeyDown)
+    return () => window.removeEventListener('keydown', handleTimelineKeyDown)
+  }, [solution, busy, scrubProgress, playing, animation, step, total, locked, orientation, speed])
 
   function clearSolution() {
     setSolution(null)
@@ -162,7 +184,7 @@ export function CubeWorkspace() {
     try {
       const result = await cubeApi.scramble(depth)
       clearSolution(); setState(result.state)
-      setNotice(`섞기: ${result.scramble_moves.map(move => orientedMove(move, orientation, false)).join(' ')}`)
+      setScrambleMoves(result.scramble_moves.map(move => orientedMove(move, orientation, false)))
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setBusy('') }
   }
@@ -228,7 +250,8 @@ export function CubeWorkspace() {
       </section>
       <aside data-ui="cube-controls-panel" className="cube-controls-panel">
         <section data-ui="cube-state-controls" className="cube-panel-section"><div className="cube-section-heading"><div><span>01 / CUBE STATE</span><h2>큐브 상태</h2></div></div>
-          <div className="cube-scramble-row"><label htmlFor="cube-depth">섞기 깊이</label><select id="cube-depth" data-ui="cube-depth" value={depth} disabled={locked} onChange={event => setDepth(Number(event.target.value))}>{Array.from({ length: 9 }, (_, index) => index + 4).map(value => <option key={value} value={value}>{value}</option>)}</select><button data-ui="cube-scramble-btn" type="button" className="cube-secondary-button" disabled={locked} onClick={() => void scramble()}><Shuffle size={15} />{busy === 'scramble' ? '섞는 중' : '섞기'}</button><button data-ui="cube-reset-btn" type="button" className="cube-icon-button" title="초기화" aria-label="초기화" disabled={locked} onClick={() => { clearSolution(); setError(''); setState([...SOLVED_STATE]); setOrientation(IDENTITY_ORIENTATION) }}><RotateCcw size={16} /></button></div>
+          <div className="cube-scramble-row"><label htmlFor="cube-depth">섞기 깊이</label><select id="cube-depth" data-ui="cube-depth" value={depth} disabled={locked} onChange={event => setDepth(Number(event.target.value))}>{Array.from({ length: 9 }, (_, index) => index + 4).map(value => <option key={value} value={value}>{value}</option>)}</select><button data-ui="cube-scramble-btn" type="button" className="cube-secondary-button" disabled={locked} onClick={() => void scramble()}><Shuffle size={15} />{busy === 'scramble' ? '섞는 중' : '섞기'}</button><button data-ui="cube-reset-btn" type="button" className="cube-icon-button" title="초기화" aria-label="초기화" disabled={locked} onClick={() => { clearSolution(); setScrambleMoves(null); setError(''); setState([...SOLVED_STATE]); setOrientation(IDENTITY_ORIENTATION) }}><RotateCcw size={16} /></button></div>
+          {scrambleMoves && <div data-ui="cube-scramble-display" className="cube-scramble-display"><span>SCRAMBLE</span><code>{scrambleMoves.join(' ')}</code></div>}
           <div className="cube-control-label">면 회전 <span>시계 / 반시계</span></div>
           <button data-ui="cube-wide-move-toggle" type="button" role="switch" aria-checked={wideMoves} disabled={locked || cameraLocked} onClick={() => setWideMoves(value => !value)} className="cube-wide-toggle"><span>와이드 무브</span><span className="cube-wide-switch" aria-hidden="true"><span /></span></button>
           <div data-ui="cube-rotation-controls" className="cube-rotation-grid">{ROTATION_LAYOUT.map((face, index) => face ? <div key={face} className="cube-rotation-pair" style={cameraLocked ? undefined : { borderBottom: `3px solid ${COLORS[displayState[FACES.indexOf(face as Face) * 9 + 4]]}` }}>{[face, `${face}'`].map(baseMove => { const move = wideMoves ? baseMove.toLowerCase() : baseMove; return <button data-ui="cube-move-btn" key={move} type="button" disabled={locked} onMouseEnter={() => setHoverMove(move)} onMouseLeave={() => setHoverMove(null)} onFocus={() => setHoverMove(move)} onBlur={() => setHoverMove(null)} onClick={() => { setHoverMove(null); void turn(move) }}>{move}</button> })}</div> : <div key={`empty-${index}`} aria-hidden="true" />)}</div>
@@ -242,7 +265,7 @@ export function CubeWorkspace() {
           </div>
           <button data-ui="cube-solve-btn" type="button" className="cube-primary-button" disabled={locked} onClick={() => void solve()}><Sparkles size={16} />{busy === 'solve' ? '풀이 계산 중...' : 'AI 풀이 실행'}</button>
           {notice && <p className="cube-notice" role="status">{notice}</p>}
-          <div data-ui="cube-timeline" className="cube-timeline">{solution && solutionSections(solution.result).map(section => <section data-ui="cube-timeline-section" key={section.id} className="cube-timeline-section"><h3>{section.title}</h3><div className="cube-timeline-moves">{section.moves.map((move, index) => { const moveStep = section.start + index + 1; const visibleMove = orientedMove(move, orientation, false); return <button key={moveStep} type="button" disabled={locked} aria-label={`${moveStep}번째 수 ${visibleMove}`} aria-current={step === moveStep ? 'step' : undefined} onClick={() => seek(moveStep)}><span>{String(moveStep).padStart(2, '0')}</span><strong>{visibleMove}</strong></button> })}</div></section>)}</div>
+          <div data-ui="cube-timeline" className="cube-timeline">{solution && solutionSections(solution.result).map(section => <section data-ui="cube-timeline-section" key={section.id} className="cube-timeline-section"><h3>{sectionLabel(section)}</h3><div className="cube-timeline-moves">{section.moves.map((move, index) => { const moveStep = section.start + index + 1; const visibleMove = orientedMove(move, orientation, false); return <button key={moveStep} type="button" disabled={locked} aria-label={`${moveStep}번째 수 ${visibleMove}`} aria-current={step === moveStep ? 'step' : undefined} onClick={() => seek(moveStep)}><span>{String(moveStep).padStart(2, '0')}</span><strong>{visibleMove}</strong></button> })}</div></section>)}</div>
         </section>
       </aside>
       <aside data-ui="cube-llm-explain-panel" className="cube-llm-panel">

@@ -88,10 +88,10 @@ function RotationLayerHighlight({ move, color }: { move: string; color: string }
   if (!highlight || !geometry || !edges) return null
   return <group position={highlight.position}>
     <mesh geometry={geometry} renderOrder={8}>
-      <meshBasicMaterial color={color} transparent opacity={0.16} depthWrite={false} depthTest={false} side={DoubleSide} />
+      <meshBasicMaterial color={color} transparent opacity={0.16} depthWrite={false} depthTest side={DoubleSide} />
     </mesh>
     <lineSegments geometry={edges} renderOrder={9}>
-      <lineBasicMaterial color={color} transparent opacity={0.7} depthWrite={false} depthTest={false} />
+      <lineBasicMaterial color={color} transparent opacity={0.7} depthWrite={false} depthTest />
     </lineSegments>
   </group>
 }

@@ -87,6 +87,9 @@ textarea { resize: none; }
 .cube-scramble-row { display: flex; align-items: center; gap: 7px; }
 .cube-scramble-row label { margin-right: auto; color: #607875; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .cube-scramble-row select { width: 53px; height: 34px; border: 1px solid #d7e4e0; border-radius: 4px; background: white; padding: 0 4px; color: #405c57; }
+.cube-scramble-display { display: grid; gap: 4px; margin-top: 8px; border-left: 2px solid #73b5a5; background: #f5faf8; padding: 6px 8px; }
+.cube-scramble-display span { color: #819691; font-size: 9px; font-weight: 700; }
+.cube-scramble-display code { color: #42645c; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .cube-secondary-button, .cube-primary-button, .cube-icon-button { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 7px; border: 1px solid #d8e6e2; border-radius: 4px; background: #fff; padding: 7px 10px; color: #496760; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .cube-secondary-button:hover:not(:disabled), .cube-icon-button:hover:not(:disabled) { border-color: #8fcbbb; background: #f0f9f6; }
 .cube-icon-button { width: 34px; padding: 0; }

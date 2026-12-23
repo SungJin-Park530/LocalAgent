@@ -7,6 +7,10 @@ export interface CubeSolutionSection {
   id: string
   title: string
   moves: string[]
+  meta?: {
+    case_id?: number | string | null
+    case_name?: string | null
+  }
 }
 
 export interface CubeSolution {

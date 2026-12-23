@@ -12,3 +12,20 @@ export function solutionSections(solution: Pick<CubeSolution, 'moves' | 'section
     return result
   })
 }
+
+export function sectionLabel(section: CubeSolutionSection): string {
+  const stage = section.id.toLowerCase() === 'oll' || section.title.toUpperCase() === 'OLL'
+    ? 'OLL'
+    : section.id.toLowerCase() === 'pll' || section.title.toUpperCase() === 'PLL'
+      ? 'PLL'
+      : null
+  if (!stage) return section.title
+
+  const caseId = section.meta?.case_id
+  const caseName = section.meta?.case_name?.trim()
+  const isSkip = caseName?.toLowerCase() === 'skip' || (!section.moves.length && caseId == null && !caseName)
+  if (isSkip) return `${stage} Skip`
+  if (stage === 'OLL' && caseId != null) return caseName ? `${stage} ${caseId} · ${caseName}` : `${stage} ${caseId}`
+  if (caseName) return `${stage} · ${caseName}`
+  return section.title
+}
