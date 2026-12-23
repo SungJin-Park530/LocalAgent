@@ -39,6 +39,19 @@ export function orientedState(state: number[], orientation: number[]): number[] 
 }
 
 export function orientedMove(move: string, orientation: number[], toCanonical: boolean): string {
+  if (move[0] === 'x' || move[0] === 'y' || move[0] === 'z') {
+    const positiveFace: Record<string, Face> = { x: 'R', y: 'U', z: 'F' }
+    const sourceFace = FACES.indexOf(positiveFace[move[0]])
+    const centers = FACES.map((_, index) => Math.floor(orientation[index * 9 + 4] / 9))
+    const destinationFaceIndex = toCanonical ? centers[sourceFace] : centers.indexOf(sourceFace)
+    const destinationFace = FACES[destinationFaceIndex]
+    const axis = destinationFace === 'U' || destinationFace === 'D' ? 'y'
+      : destinationFace === 'R' || destinationFace === 'L' ? 'x' : 'z'
+    const positive = destinationFace === 'U' || destinationFace === 'R' || destinationFace === 'F'
+    const suffix = move.slice(1)
+    const adjustedSuffix = suffix === '2' || positive ? suffix : suffix === "'" ? '' : "'"
+    return axis + adjustedSuffix
+  }
   const sliceBasis: Record<string, Face> = { M: 'L', E: 'D', S: 'F' }
   const slice = sliceBasis[move[0]]
   if (slice) {
@@ -77,6 +90,7 @@ export function faceAt(face: Face, [x, y, z]: Position): boolean {
 }
 
 export function layerAtMove(move: string, position: Position): boolean {
+  if (move[0] === 'x' || move[0] === 'y' || move[0] === 'z') return true
   if (move[0] === 'M') return position[0] === 0
   if (move[0] === 'E') return position[1] === 0
   if (move[0] === 'S') return position[2] === 0
@@ -120,6 +134,10 @@ export function inverseMove(move: string): string {
 }
 
 export function rotationForMove(move: string): { axis: 'x' | 'y' | 'z'; angle: number } {
+  if (move[0] === 'x' || move[0] === 'y' || move[0] === 'z') {
+    const angle = -(move.endsWith("'") ? -1 : 1) * (move.endsWith('2') ? Math.PI : Math.PI / 2)
+    return { axis: move[0], angle }
+  }
   const face = (move[0] === 'M' ? 'L' : move[0] === 'E' ? 'D' : move[0] === 'S' ? 'F' : move[0].toUpperCase()) as Face
   const axis = face === 'U' || face === 'D' ? 'y' : face === 'R' || face === 'L' ? 'x' : 'z'
   const sign = face === 'D' || face === 'L' || face === 'B' ? -1 : 1

@@ -25,6 +25,12 @@ const POSITIONS: Position[] = []
 for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
   if (x !== 0 || y !== 0 || z !== 0) POSITIONS.push([x, y, z])
 }
+const ALL_POSITIONS: Position[] = [...POSITIONS, [0, 0, 0]]
+
+function movePositions(move: string): Position[] {
+  if (move[0] === 'x' || move[0] === 'y' || move[0] === 'z') return ALL_POSITIONS
+  return POSITIONS.filter(position => layerAtMove(move, position))
+}
 
 export interface CubeAnimation { move: string; duration: number; id: number }
 export interface CubeScrub { move: string; fraction: number }
@@ -140,7 +146,7 @@ function RotatingLayer({ animation, state, onComplete }: { animation: CubeAnimat
     group.current.rotation[axis] = angle * (progress * progress * (3 - 2 * progress))
     if (progress === 1) { completed.current = true; onComplete(animation.id) }
   })
-  return <group ref={group}>{POSITIONS.filter(position => layerAtMove(move, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
+  return <group ref={group}>{movePositions(move).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
 }
 
 function ScrubLayer({ scrub, state }: { scrub: CubeScrub; state: number[] }) {
@@ -148,7 +154,7 @@ function ScrubLayer({ scrub, state }: { scrub: CubeScrub; state: number[] }) {
   const { axis, angle } = rotationForMove(scrub.move)
   const rotation: Position = [0, 0, 0]
   rotation[axis === 'x' ? 0 : axis === 'y' ? 1 : 2] = angle * scrub.fraction
-  return <group rotation={rotation}>{POSITIONS.filter(position => layerAtMove(move, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
+  return <group rotation={rotation}>{movePositions(move).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
 }
 
 export function CubeViewer({ state, animation, scrub = null, onAnimationComplete, cameraLocked, onCameraLockChange, hoverMove }: { state: number[]; animation: CubeAnimation | null; scrub?: CubeScrub | null; onAnimationComplete: (id: number) => void; cameraLocked: boolean; onCameraLockChange: (value: boolean) => void; hoverMove: string | null }) {

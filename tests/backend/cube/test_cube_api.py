@@ -138,6 +138,7 @@ def test_cfop_solve_returns_ordered_sections(client, monkeypatch):
     expected = {
         "solved": True,
         "moves": [],
+        "pre_rotation": [],
         "steps": 0,
         "score": 1.0,
         "elapsed_ms": 4.2,
@@ -145,8 +146,8 @@ def test_cfop_solve_returns_ordered_sections(client, monkeypatch):
         "nodes_expanded": 0,
         "step_states": [],
     }
-    monkeypatch.setattr(cube.cfop_adapter, "solve_cfop", lambda state: expected)
-    response = client.post("/api/cube/solve", json={"state": SOLVED_STATE.tolist(), "method": "cfop"})
+    monkeypatch.setattr(cube.cfop_adapter, "solve_cfop", lambda state, orientation: expected)
+    response = client.post("/api/cube/solve", json={"state": SOLVED_STATE.tolist(), "method": "cfop", "orientation": "white_top"})
     assert response.status_code == 200
     assert response.json() == expected
     assert client.post("/api/cube/solve", json={"state": SOLVED_STATE.tolist(), "method": "roux"}).status_code == 422
@@ -161,15 +162,54 @@ def test_cfop_adapter_normalizes_solver_result(monkeypatch):
     }
     monkeypatch.setattr(cube.cfop_adapter, "_load_solver", lambda: lambda current: solver_result)
 
-    result = cube.cfop_adapter.solve_cfop(state)
+    result = cube.cfop_adapter.solve_cfop(state, orientation="white_top")
 
     assert result["solved"] is True
     assert result["moves"] == ["R'"]
     assert result["steps"] == 1
+    assert result["pre_rotation"] == []
     assert result["score"] == 0.85
     assert [section["title"] for section in result["sections"]] == ["Cross", "F2L", "OLL", "PLL"]
     assert result["sections"][0]["moves"] == result["moves"]
     assert result["step_states"] == [SOLVED_STATE.tolist()]
+
+
+def test_cfop_orientation_pre_rotation_and_neutral_score_selection(monkeypatch):
+    calls = []
+    scores = [6.0, 5.0, 4.0, 0.1, 3.0, 2.0]
+
+    def fake_solver(state):
+        calls.append(state)
+        return {
+            "solved": True,
+            "moves": [],
+            "score": scores[len(calls) - 1],
+            "sections": {title: [] for title in ("Cross", "F2L", "OLL", "PLL")},
+        }
+
+    monkeypatch.setattr(cube.cfop_adapter, "_load_solver", lambda: fake_solver)
+    solved = SOLVED_STATE.tolist()
+
+    yellow = cube.cfop_adapter.solve_cfop(solved, orientation="yellow_top")
+    white = cube.cfop_adapter.solve_cfop(solved, orientation="white_top")
+    calls.clear()
+    neutral = cube.cfop_adapter.solve_cfop(solved, orientation="color_neutral")
+
+    assert yellow["pre_rotation"] == ["z2"]
+    assert yellow["moves"][:1] == ["z2"]
+    assert yellow["sections"][0]["id"] == "inspect"
+    assert yellow["sections"][0]["moves"] == ["z2"]
+    assert yellow["step_states"][0][4::9] == [3, 4, 2, 0, 1, 5]
+    assert white["pre_rotation"] == []
+    assert white["sections"][0]["title"] == "Cross"
+    assert len(calls) == 6
+    assert neutral["score"] == 0.1
+    assert neutral["pre_rotation"]
+
+
+def test_center_normalization_uses_current_center_colors():
+    rotated = apply_move(SOLVED_STATE, "x").tolist()
+    assert cube.cfop_adapter.normalize_state_by_centers(rotated) == SOLVED_STATE.tolist()
 
 
 @pytest.mark.parametrize("configured_path", [None, "F:/missing/rubiks-ml-solver"])

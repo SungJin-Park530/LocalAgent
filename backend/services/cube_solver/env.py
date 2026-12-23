@@ -10,7 +10,10 @@ WIDE_MOVE_INDEX = {move: index for index, move in enumerate(WIDE_MOVES)}
 SLICE_FACES = ("M", "E", "S")
 SLICE_MOVES = tuple(face + suffix for face in SLICE_FACES for suffix in ("", "'", "2"))
 SLICE_MOVE_INDEX = {move: index for index, move in enumerate(SLICE_MOVES)}
-VALID_MOVES = (*MOVES, *WIDE_MOVES, *SLICE_MOVES)
+WHOLE_AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
+WHOLE_MOVES = tuple(axis + suffix for axis in WHOLE_AXES for suffix in ("", "'", "2"))
+WHOLE_MOVE_INDEX = {move: index for index, move in enumerate(WHOLE_MOVES)}
+VALID_MOVES = (*MOVES, *WIDE_MOVES, *SLICE_MOVES, *WHOLE_MOVES)
 SOLVED_STATE = np.repeat(np.arange(6, dtype=np.uint8), 9)
 
 
@@ -123,9 +126,20 @@ def _slice_permutations():
     return np.stack(result)
 
 
+def _whole_permutations():
+    result = []
+    for axis_name, axis_values in WHOLE_AXES.items():
+        quarter = _whole_cube_rotation(np.asarray(axis_values))
+        inverse = np.argsort(quarter)
+        half = quarter[quarter]
+        result.extend((quarter, inverse, half))
+    return np.stack(result)
+
+
 PERMUTATIONS = _permutations()
 WIDE_PERMUTATIONS = _wide_permutations()
 SLICE_PERMUTATIONS = _slice_permutations()
+WHOLE_PERMUTATIONS = _whole_permutations()
 
 
 def _center_orientations():
@@ -158,7 +172,8 @@ def inverse_move(move: str) -> str:
 
 
 def apply_move(state, move: str) -> np.ndarray:
-    if move not in MOVE_INDEX and move not in WIDE_MOVE_INDEX and move not in SLICE_MOVE_INDEX:
+    if (move not in MOVE_INDEX and move not in WIDE_MOVE_INDEX and move not in SLICE_MOVE_INDEX
+            and move not in WHOLE_MOVE_INDEX):
         raise ValueError(f"Unknown move: {move}")
     array = np.asarray(state)
     if array.shape != (54,):
@@ -167,7 +182,9 @@ def apply_move(state, move: str) -> np.ndarray:
         return array[PERMUTATIONS[MOVE_INDEX[move]]]
     if move in WIDE_MOVE_INDEX:
         return array[WIDE_PERMUTATIONS[WIDE_MOVE_INDEX[move]]]
-    return array[SLICE_PERMUTATIONS[SLICE_MOVE_INDEX[move]]]
+    if move in SLICE_MOVE_INDEX:
+        return array[SLICE_PERMUTATIONS[SLICE_MOVE_INDEX[move]]]
+    return array[WHOLE_PERMUTATIONS[WHOLE_MOVE_INDEX[move]]]
 
 
 def next_states(states) -> np.ndarray:

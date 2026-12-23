@@ -46,4 +46,22 @@ describe('slice moves', () => {
     expect(highlightForMove('M')).toEqual({ position: [0, 0, 0], size: [1.08, 3.08, 3.08] })
     expect(highlightForMove('x')).toBeNull()
   })
+
+  it.each(['x', 'y', 'z', "x'", 'y2', "z'"])('%s selects the whole cube for animation and scrubbing', move => {
+    expect(positions.every(position => layerAtMove(move, position))).toBe(true)
+    expect(layerAtMove(move, [0, 0, 0])).toBe(true)
+  })
+
+  it('uses the whole-cube axis and maps rotations through view orientation', () => {
+    expect(rotationForMove('x')).toEqual({ axis: 'x', angle: -Math.PI / 2 })
+    expect(rotationForMove("y'")).toEqual({ axis: 'y', angle: Math.PI / 2 })
+    expect(rotationForMove('z2')).toEqual({ axis: 'z', angle: -Math.PI })
+    const orientations = ['x', "x'", 'y', "y'", 'z', "z'"].map(move => rotateOrientation(IDENTITY_ORIENTATION, move))
+    for (const orientation of orientations) {
+      for (const move of ['x', "x'", 'x2', 'y', "y'", 'z2']) {
+        const canonical = orientedMove(move, orientation, true)
+        expect(orientedMove(canonical, orientation, false)).toBe(move)
+      }
+    }
+  })
 })

@@ -1,4 +1,5 @@
 import json
+from typing import Literal
 
 import httpx
 import ollama
@@ -42,6 +43,7 @@ class MovesInput(StateInput):
 class SolveInput(StateInput):
     max_nodes: int = Field(default=30000, ge=1, le=100000)
     method: str = Field(default="shortest", pattern="^(shortest|cfop)$")
+    orientation: Literal["yellow_top", "white_top", "color_neutral"] = "yellow_top"
 
 
 class ExplainInput(MovesInput):
@@ -64,7 +66,7 @@ def apply_moves(data: MovesInput):
 def solve(data: SolveInput):
     try:
         if data.method == "cfop":
-            return cfop_adapter.solve_cfop(data.state)
+            return cfop_adapter.solve_cfop(data.state, orientation=data.orientation)
         return service.solve(data.state, data.max_nodes)
     except (OSError, ImportError, RuntimeError, ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=503, detail=f"큐브 풀이 모델을 사용할 수 없습니다: {error}") from error

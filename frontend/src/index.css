@@ -106,6 +106,8 @@ textarea { resize: none; }
 .cube-primary-button { width: 100%; border-color: #168b79; background: #168b79; color: #fff; }
 .cube-primary-button:hover:not(:disabled) { background: #117461; }
 .cube-method-label { display: block; margin-bottom: 6px; color: #607875; font-size: 11px; font-weight: 600; }
+.cube-solve-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cube-solve-options > div { min-width: 0; }
 .cube-method-select { width: 100%; height: 34px; margin-bottom: 9px; border: 1px solid #d7e4e0; border-radius: 4px; background: white; padding: 0 8px; color: #405c57; font-size: 12px; }
 .cube-notice { margin: 11px 0 0; color: #6d8580; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .cube-timeline { display: flex; flex-direction: column; gap: 13px; margin-top: 12px; }
