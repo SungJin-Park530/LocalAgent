@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import os
 import sys
 import time
@@ -11,18 +10,21 @@ from .service import apply_moves
 
 
 def _load_solver():
-    package_root = os.environ.get("RUBIKS_ML_SOLVER_PATH")
-    if package_root:
-        root = str(Path(package_root).expanduser().resolve())
-        if root not in sys.path:
-            sys.path.insert(0, root)
-    try:
-        return importlib.import_module("cfop.solver").solve_cfop
-    except (ImportError, AttributeError) as error:
-        raise ImportError(
-            "CFOP solver package is unavailable; set RUBIKS_ML_SOLVER_PATH to the "
-            "rubiks-ml-solver workspace root"
-        ) from error
+    configured_path = os.environ.get("RUBIKS_ML_SOLVER_PATH", "").strip()
+    solver_root = Path(configured_path).expanduser().resolve() if configured_path else None
+    if solver_root is None or not solver_root.is_dir() or not (solver_root / "cfop" / "solver.py").is_file():
+        raise RuntimeError(
+            "RUBIKS_ML_SOLVER_PATH가 설정되지 않았거나 경로가 존재하지 않습니다: "
+            f"{configured_path or '(empty)'}"
+        )
+
+    solver_path = str(solver_root)
+    if solver_path not in sys.path:
+        sys.path.insert(0, solver_path)
+
+    from cfop.solver import solve_cfop
+
+    return solve_cfop
 
 
 def solve_cfop(state: list[int]) -> dict:

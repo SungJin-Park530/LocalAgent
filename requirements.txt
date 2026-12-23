@@ -4,6 +4,7 @@ send2trash
 fastapi
 uvicorn
 pydantic
+python-dotenv
 numpy
 torch
 anyio

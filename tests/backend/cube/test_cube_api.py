@@ -172,6 +172,19 @@ def test_cfop_adapter_normalizes_solver_result(monkeypatch):
     assert result["step_states"] == [SOLVED_STATE.tolist()]
 
 
+@pytest.mark.parametrize("configured_path", [None, "F:/missing/rubiks-ml-solver"])
+def test_cfop_missing_solver_path_returns_clear_error(client, monkeypatch, configured_path):
+    if configured_path is None:
+        monkeypatch.delenv("RUBIKS_ML_SOLVER_PATH", raising=False)
+    else:
+        monkeypatch.setenv("RUBIKS_ML_SOLVER_PATH", configured_path)
+
+    response = client.post("/api/cube/solve", json={"state": SOLVED_STATE.tolist(), "method": "cfop"})
+
+    assert response.status_code == 503
+    assert "RUBIKS_ML_SOLVER_PATH가 설정되지 않았거나 경로가 존재하지 않습니다" in response.json()["detail"]
+
+
 def test_solved_state_does_not_load_model(client, monkeypatch, tmp_path):
     monkeypatch.setattr(service, "CHECKPOINT_PATH", tmp_path / "missing.pt")
     response = client.post("/api/cube/solve", json={"state": SOLVED_STATE.tolist()})
