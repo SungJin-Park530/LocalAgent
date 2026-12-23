@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 
 import room_manager
 from backend.runtime import room_state_lock
-from backend.services.cube_solver import service
-from backend.services.cube_solver.env import MOVES, SOLVED_STATE
+from backend.services.cube_solver import cfop_adapter, service
+from backend.services.cube_solver.env import SOLVED_STATE, VALID_MOVES
 from config.settings import DEFAULT_PROFILE, MODEL_PROFILES
 
 
@@ -34,13 +34,14 @@ class MovesInput(StateInput):
     @field_validator("moves")
     @classmethod
     def valid_moves(cls, value):
-        if any(move not in MOVES for move in value):
+        if any(move not in VALID_MOVES for move in value):
             raise ValueError("moves must contain valid cube rotation symbols")
         return value
 
 
 class SolveInput(StateInput):
     max_nodes: int = Field(default=30000, ge=1, le=100000)
+    method: str = Field(default="shortest", pattern="^(shortest|cfop)$")
 
 
 class ExplainInput(MovesInput):
@@ -62,8 +63,10 @@ def apply_moves(data: MovesInput):
 @router.post("/solve")
 def solve(data: SolveInput):
     try:
+        if data.method == "cfop":
+            return cfop_adapter.solve_cfop(data.state)
         return service.solve(data.state, data.max_nodes)
-    except (OSError, ImportError, RuntimeError, ValueError, KeyError) as error:
+    except (OSError, ImportError, RuntimeError, ValueError, KeyError, TypeError) as error:
         raise HTTPException(status_code=503, detail=f"큐브 풀이 모델을 사용할 수 없습니다: {error}") from error
 
 

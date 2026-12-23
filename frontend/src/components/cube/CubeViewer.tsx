@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, RoundedBox } from '@react-three/drei'
-import { BackSide, ConeGeometry, DoubleSide, Quaternion, Shape, TorusGeometry, Vector3 } from 'three'
+import { BackSide, BoxGeometry, ConeGeometry, DoubleSide, EdgesGeometry, Quaternion, Shape, TorusGeometry, Vector3 } from 'three'
 import type { Group } from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { LockKeyhole, ScanEye, UnlockKeyhole } from 'lucide-react'
-import { COLORS, FACES, FACE_NORMALS, faceAt, rotationForMove, stickerIndex, stickerPosition } from './cubeGeometry'
+import { COLORS, FACES, FACE_NORMALS, faceAt, guideFaceForMove, highlightForMove, layerAtMove, rotationForMove, stickerIndex, stickerPosition } from './cubeGeometry'
 import type { Face, Position } from './cubeGeometry'
 import { CAMERA_POSITION, resetCameraView } from './cameraView'
 import { VisualOptionsPanel } from './VisualOptionsPanel'
@@ -73,6 +73,23 @@ function RotationGuide({ face, move, distance, options }: { face: Face; move: st
   </group>
 }
 
+function RotationLayerHighlight({ move, color }: { move: string; color: string }) {
+  const highlight = highlightForMove(move)
+  const sizeKey = highlight?.size.join(',') ?? ''
+  const geometry = useMemo(() => highlight ? new BoxGeometry(...highlight.size) : null, [sizeKey])
+  const edges = useMemo(() => geometry ? new EdgesGeometry(geometry) : null, [geometry])
+  useEffect(() => () => { geometry?.dispose(); edges?.dispose() }, [geometry, edges])
+  if (!highlight || !geometry || !edges) return null
+  return <group position={highlight.position}>
+    <mesh geometry={geometry} renderOrder={8}>
+      <meshBasicMaterial color={color} transparent opacity={0.16} depthWrite={false} depthTest={false} side={DoubleSide} />
+    </mesh>
+    <lineSegments geometry={edges} renderOrder={9}>
+      <lineBasicMaterial color={color} transparent opacity={0.7} depthWrite={false} depthTest={false} />
+    </lineSegments>
+  </group>
+}
+
 function ProjectionPlane({ face, state, move, options }: { face: Face; state: number[]; move: string | null; options: VisualOptions }) {
   const group = useRef<Group>(null)
   const normal = new Vector3(...FACE_NORMALS[face])
@@ -95,7 +112,7 @@ function ProjectionPlane({ face, state, move, options }: { face: Face; state: nu
         </mesh>
       })}
     </group>
-    {options.arrows && move?.[0] === face && <RotationGuide face={face} move={move} distance={options.projectionDistance - 0.26} options={options} />}
+    {options.arrows && move && guideFaceForMove(move) === face && <RotationGuide face={face} move={move} distance={options.projectionDistance - 0.26} options={options} />}
   </group>
 }
 
@@ -114,7 +131,7 @@ function RotatingLayer({ animation, state, onComplete }: { animation: CubeAnimat
   const group = useRef<Group>(null)
   const elapsed = useRef(0)
   const completed = useRef(false)
-  const face = animation.move[0] as Face
+  const move = animation.move
   const { axis, angle } = rotationForMove(animation.move)
   useFrame((_, delta) => {
     if (!group.current || completed.current) return
@@ -123,19 +140,19 @@ function RotatingLayer({ animation, state, onComplete }: { animation: CubeAnimat
     group.current.rotation[axis] = angle * (progress * progress * (3 - 2 * progress))
     if (progress === 1) { completed.current = true; onComplete(animation.id) }
   })
-  return <group ref={group}>{POSITIONS.filter(position => faceAt(face, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
+  return <group ref={group}>{POSITIONS.filter(position => layerAtMove(move, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
 }
 
 function ScrubLayer({ scrub, state }: { scrub: CubeScrub; state: number[] }) {
-  const face = scrub.move[0] as Face
+  const move = scrub.move
   const { axis, angle } = rotationForMove(scrub.move)
   const rotation: Position = [0, 0, 0]
   rotation[axis === 'x' ? 0 : axis === 'y' ? 1 : 2] = angle * scrub.fraction
-  return <group rotation={rotation}>{POSITIONS.filter(position => faceAt(face, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
+  return <group rotation={rotation}>{POSITIONS.filter(position => layerAtMove(move, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}</group>
 }
 
 export function CubeViewer({ state, animation, scrub = null, onAnimationComplete, cameraLocked, onCameraLockChange, hoverMove }: { state: number[]; animation: CubeAnimation | null; scrub?: CubeScrub | null; onAnimationComplete: (id: number) => void; cameraLocked: boolean; onCameraLockChange: (value: boolean) => void; hoverMove: string | null }) {
-  const activeFace = (scrub?.move ?? animation?.move)?.[0] as Face | undefined
+  const activeMove = scrub?.move ?? animation?.move
   const controls = useRef<OrbitControlsImpl>(null)
   const [options, setOptions] = useState(readVisualOptions)
   useEffect(() => {
@@ -151,10 +168,11 @@ export function CubeViewer({ state, animation, scrub = null, onAnimationComplete
       <ambientLight intensity={1.6} />
       <directionalLight position={[5, 8, 6]} intensity={2.2} />
       <directionalLight position={[-5, -2, -4]} intensity={0.7} />
-      {POSITIONS.filter(position => !activeFace || !faceAt(activeFace, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}
+      {POSITIONS.filter(position => !activeMove || !layerAtMove(activeMove, position)).map(position => <ProceduralCubie key={position.join(',')} position={position} state={state} />)}
       {scrub ? <ScrubLayer scrub={scrub} state={state} /> : animation && <RotatingLayer key={animation.id} animation={animation} state={state} onComplete={onAnimationComplete} />}
       {options.projections && FACES.map(face => <ProjectionPlane key={face} face={face} state={state} move={hoverMove} options={options} />)}
-      {options.arrows && hoverMove && <RotationGuide face={hoverMove[0] as Face} move={hoverMove} distance={1.70} options={options} />}
+      {hoverMove && <RotationLayerHighlight move={hoverMove} color={options.arrowColor} />}
+      {options.arrows && hoverMove && guideFaceForMove(hoverMove) && <RotationGuide face={guideFaceForMove(hoverMove)!} move={hoverMove} distance={1.70} options={options} />}
       <OrbitControls ref={controls} makeDefault enableDamping enabled={!cameraLocked} minDistance={4.5} maxDistance={14} />
     </Canvas>
   </div>

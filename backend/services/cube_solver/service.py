@@ -7,7 +7,7 @@ from threading import Lock
 
 import numpy as np
 
-from .env import MOVES, SOLVED_STATE, apply_move
+from .env import CENTER_ORIENTATIONS, MOVES, SOLVED_STATE, apply_move
 
 CHECKPOINT_PATH = Path(__file__).resolve().parents[2] / "artifacts" / "cube" / "value_net_mvp.pt"
 _model = None
@@ -18,8 +18,8 @@ _model_lock = Lock()
 def validate_state(state: list[int]) -> list[int]:
     if (len(state) != 54 or any(type(value) is not int or value < 0 or value > 5 for value in state)
             or any(state.count(color) != 9 for color in range(6))
-            or state[4::9] != list(range(6))):
-        raise ValueError("state must contain 54 integer facelets, nine of each color, with fixed centers")
+            or tuple(state[4::9]) not in CENTER_ORIENTATIONS):
+        raise ValueError("state must contain 54 integer facelets, nine of each color, and a valid center orientation")
     return state
 
 

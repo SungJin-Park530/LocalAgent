@@ -92,6 +92,12 @@ textarea { resize: none; }
 .cube-icon-button { width: 34px; padding: 0; }
 .cube-control-label { display: flex; justify-content: space-between; margin: 21px 0 9px; color: #58716c; font-size: 11px; font-weight: 700; }
 .cube-control-label span { color: #a0b0ac; font-size: 10px; font-weight: 500; }
+.cube-wide-toggle { display: flex; width: 100%; min-height: 34px; align-items: center; justify-content: space-between; margin: -2px 0 8px; border: 1px solid #dfe9e5; border-radius: 4px; background: #fff; padding: 5px 9px; color: #58716c; font-size: 11px; font-weight: 700; }
+.cube-wide-toggle:disabled { cursor: not-allowed; opacity: .5; }
+.cube-wide-switch { display: flex; width: 30px; height: 17px; align-items: center; border-radius: 10px; background: #cbd8d4; padding: 2px; transition: background .16s ease; }
+.cube-wide-switch span { width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #405c5740; transition: transform .16s ease; }
+.cube-wide-toggle[aria-checked="true"] .cube-wide-switch { background: #168b79; }
+.cube-wide-toggle[aria-checked="true"] .cube-wide-switch span { transform: translateX(13px); }
 .cube-rotation-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .cube-rotation-pair { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; border: 1px solid #dfebe7; border-radius: 4px; }
 .cube-rotation-pair button { min-height: 34px; background: #f8fbfa; color: #395a53; font-weight: 700; }

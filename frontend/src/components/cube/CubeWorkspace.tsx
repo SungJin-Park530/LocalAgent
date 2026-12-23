@@ -15,9 +15,10 @@ import { TimelineTrack } from './TimelineTrack'
 import { scrubPosition } from './scrubProgress'
 
 const ROTATION_LAYOUT = [null, 'U', 'B', 'L', 'F', 'R', null, 'D', null]
+const SLICE_LAYOUT = [{ move: 'M', face: 'L' }, { move: 'E', face: 'D' }, { move: 'S', face: 'F' }] as const
 const SOLVER_METHODS: { value: CubeSolverMethod; label: string; disabled: boolean }[] = [
   { value: 'shortest', label: '최단거리 (AI)', disabled: false },
-  { value: 'cfop', label: 'CFOP (준비 중)', disabled: true },
+  { value: 'cfop', label: 'CFOP', disabled: false },
   { value: 'roux', label: 'Roux (준비 중)', disabled: true },
 ]
 
@@ -28,6 +29,7 @@ export function CubeWorkspace() {
   const [state, setState] = useState<CubeState>(SOLVED_STATE)
   const [orientation, setOrientation] = useState(IDENTITY_ORIENTATION)
   const [cameraLocked, setCameraLocked] = useState(false)
+  const [wideMoves, setWideMoves] = useState(false)
   const [hoverMove, setHoverMove] = useState<string | null>(null)
   const [depth, setDepth] = useState(8)
   const [method, setMethod] = useState<CubeSolverMethod>('shortest')
@@ -199,7 +201,7 @@ export function CubeWorkspace() {
     {error && <div data-ui="cube-error" role="alert" className="cube-error"><span>{error}</span><button type="button" onClick={() => setError('')}>닫기</button></div>}
     <div data-ui="cube-layout" className="cube-layout" data-explain-open={explainOpen}>
       <section data-ui="cube-stage" className="cube-stage" aria-label="3D 큐브">
-        <div className="cube-stage-main"><div className="cube-stage-label"><span>INTERACTIVE CUBE</span><strong>3 × 3 × 3</strong></div><CubeViewer state={displayState} animation={animation} scrub={scrub} onAnimationComplete={finishAnimation} cameraLocked={cameraLocked} onCameraLockChange={setCameraLocked} hoverMove={hoverMove} /><div className="cube-stage-bottom"><span className="cube-status-dot" />{scrubState.every((color, index) => color === SOLVED_STATE[index]) && !scrub ? '완성된 큐브' : '큐브 상태'}</div></div>
+        <div className="cube-stage-main"><div className="cube-stage-label"><span>INTERACTIVE CUBE</span><strong>3 × 3 × 3</strong></div><CubeViewer state={displayState} animation={animation} scrub={scrub} onAnimationComplete={finishAnimation} cameraLocked={cameraLocked} onCameraLockChange={locked => { setCameraLocked(locked); if (locked) setWideMoves(false) }} hoverMove={hoverMove} /><div className="cube-stage-bottom"><span className="cube-status-dot" />{scrubState.every((color, index) => color === SOLVED_STATE[index]) && !scrub ? '완성된 큐브' : '큐브 상태'}</div></div>
         <div data-ui="cube-playback" className="cube-playback">
           <div className="cube-playback-buttons">
             <button type="button" title="처음으로" aria-label="처음으로" disabled={!solution || locked || step === 0} onClick={() => seek(0)}><ChevronsLeft size={17} /></button>
@@ -218,7 +220,10 @@ export function CubeWorkspace() {
       <aside data-ui="cube-controls-panel" className="cube-controls-panel">
         <section data-ui="cube-state-controls" className="cube-panel-section"><div className="cube-section-heading"><div><span>01 / CUBE STATE</span><h2>큐브 상태</h2></div></div>
           <div className="cube-scramble-row"><label htmlFor="cube-depth">섞기 깊이</label><select id="cube-depth" data-ui="cube-depth" value={depth} disabled={locked} onChange={event => setDepth(Number(event.target.value))}>{Array.from({ length: 9 }, (_, index) => index + 4).map(value => <option key={value} value={value}>{value}</option>)}</select><button data-ui="cube-scramble-btn" type="button" className="cube-secondary-button" disabled={locked} onClick={() => void scramble()}><Shuffle size={15} />{busy === 'scramble' ? '섞는 중' : '섞기'}</button><button data-ui="cube-reset-btn" type="button" className="cube-icon-button" title="초기화" aria-label="초기화" disabled={locked} onClick={() => { clearSolution(); setError(''); setState([...SOLVED_STATE]); setOrientation(IDENTITY_ORIENTATION) }}><RotateCcw size={16} /></button></div>
-          <div className="cube-control-label">면 회전 <span>시계 / 반시계</span></div><div data-ui="cube-rotation-controls" className="cube-rotation-grid">{ROTATION_LAYOUT.map((face, index) => face ? <div key={face} className="cube-rotation-pair" style={cameraLocked ? undefined : { borderBottom: `3px solid ${COLORS[displayState[FACES.indexOf(face as Face) * 9 + 4]]}` }}>{[face, `${face}'`].map(move => <button data-ui="cube-move-btn" key={move} type="button" disabled={locked} onMouseEnter={() => setHoverMove(move)} onMouseLeave={() => setHoverMove(null)} onFocus={() => setHoverMove(move)} onBlur={() => setHoverMove(null)} onClick={() => { setHoverMove(null); void turn(move) }}>{move}</button>)}</div> : <div key={`empty-${index}`} aria-hidden="true" />)}</div>
+          <div className="cube-control-label">면 회전 <span>시계 / 반시계</span></div>
+          <button data-ui="cube-wide-move-toggle" type="button" role="switch" aria-checked={wideMoves} disabled={locked || cameraLocked} onClick={() => setWideMoves(value => !value)} className="cube-wide-toggle"><span>와이드 무브</span><span className="cube-wide-switch" aria-hidden="true"><span /></span></button>
+          <div data-ui="cube-rotation-controls" className="cube-rotation-grid">{ROTATION_LAYOUT.map((face, index) => face ? <div key={face} className="cube-rotation-pair" style={cameraLocked ? undefined : { borderBottom: `3px solid ${COLORS[displayState[FACES.indexOf(face as Face) * 9 + 4]]}` }}>{[face, `${face}'`].map(baseMove => { const move = wideMoves ? baseMove.toLowerCase() : baseMove; return <button data-ui="cube-move-btn" key={move} type="button" disabled={locked} onMouseEnter={() => setHoverMove(move)} onMouseLeave={() => setHoverMove(null)} onFocus={() => setHoverMove(move)} onBlur={() => setHoverMove(null)} onClick={() => { setHoverMove(null); void turn(move) }}>{move}</button> })}</div> : <div key={`empty-${index}`} aria-hidden="true" />)}</div>
+          <div className="cube-control-label">슬라이스 회전</div><div data-ui="cube-slice-rotation-controls" className="cube-rotation-grid">{SLICE_LAYOUT.map(({ move, face }) => <div key={move} className="cube-rotation-pair" style={{ borderBottom: `3px solid ${COLORS[displayState[FACES.indexOf(face) * 9 + 4]]}` }}>{[move, `${move}'`].map(sliceMove => <button data-ui="cube-slice-move-btn" key={sliceMove} type="button" disabled={locked} onMouseEnter={() => setHoverMove(sliceMove)} onMouseLeave={() => setHoverMove(null)} onFocus={() => setHoverMove(sliceMove)} onBlur={() => setHoverMove(null)} onClick={() => { setHoverMove(null); void turn(sliceMove) }}>{sliceMove}</button>)}</div>)}</div>
           <div className="cube-control-label">전체 회전</div><div data-ui="cube-whole-rotation-controls" className="cube-rotation-grid">{['x', 'y', 'z'].map(axis => <div key={axis} className="cube-rotation-pair">{[axis, `${axis}'`].map(move => <button data-ui="cube-whole-rotation-btn" key={move} type="button" disabled={locked} onClick={() => { setHoverMove(null); setOrientation(current => rotateOrientation(current, move)) }}>{move}</button>)}</div>)}</div>
         </section>
         <section data-ui="cube-solution-panel" className="cube-panel-section"><div className="cube-section-heading"><div><span>02 / AI SOLVER</span><h2>풀이 수순</h2></div>{solution && <span className="cube-meta">{total} MOVES</span>}</div>

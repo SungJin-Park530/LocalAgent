@@ -39,10 +39,26 @@ export function orientedState(state: number[], orientation: number[]): number[] 
 }
 
 export function orientedMove(move: string, orientation: number[], toCanonical: boolean): string {
-  const sourceFace = FACES.indexOf(move[0] as Face)
+  const sliceBasis: Record<string, Face> = { M: 'L', E: 'D', S: 'F' }
+  const slice = sliceBasis[move[0]]
+  if (slice) {
+    const sourceFace = FACES.indexOf(slice)
+    const centers = FACES.map((_, index) => Math.floor(orientation[index * 9 + 4] / 9))
+    const destinationFace = toCanonical ? centers[sourceFace] : centers.indexOf(sourceFace)
+    const destination = FACES[destinationFace]
+    const resultSlice = destination === 'L' || destination === 'R' ? 'M'
+      : destination === 'U' || destination === 'D' ? 'E' : 'S'
+    const reverse = destination === 'R' || destination === 'U' || destination === 'B'
+    const suffix = move.slice(1)
+    const adjustedSuffix = suffix === '2' || !reverse ? suffix : suffix === "'" ? '' : "'"
+    return resultSlice + adjustedSuffix
+  }
+  const isWide = move[0] === move[0].toLowerCase()
+  const sourceFace = FACES.indexOf(move[0].toUpperCase() as Face)
   const centers = FACES.map((_, index) => Math.floor(orientation[index * 9 + 4] / 9))
   const destinationFace = toCanonical ? centers[sourceFace] : centers.indexOf(sourceFace)
-  return FACES[destinationFace] + move.slice(1)
+  const face = isWide ? FACES[destinationFace].toLowerCase() : FACES[destinationFace]
+  return face + move.slice(1)
 }
 
 export function stickerIndex(face: Face, [x, y, z]: Position): number {
@@ -60,12 +76,51 @@ export function faceAt(face: Face, [x, y, z]: Position): boolean {
     : face === 'D' ? y === -1 : face === 'L' ? x === -1 : z === -1
 }
 
+export function layerAtMove(move: string, position: Position): boolean {
+  if (move[0] === 'M') return position[0] === 0
+  if (move[0] === 'E') return position[1] === 0
+  if (move[0] === 'S') return position[2] === 0
+  if (move[0] !== move[0].toLowerCase()) return faceAt(move[0] as Face, position)
+  const [x, y, z] = position
+  switch (move[0]) {
+    case 'u': return y >= 0
+    case 'r': return x >= 0
+    case 'f': return z >= 0
+    case 'd': return y <= 0
+    case 'l': return x <= 0
+    case 'b': return z <= 0
+    default: return false
+  }
+}
+
+export function guideFaceForMove(move: string): Face | null {
+  if (move[0] === 'M') return 'L'
+  if (move[0] === 'E') return 'D'
+  if (move[0] === 'S') return 'F'
+  if (move[0] === 'x' || move[0] === 'y' || move[0] === 'z') return null
+  return move[0].toUpperCase() as Face
+}
+
+export function highlightForMove(move: string): { position: Position; size: Position } | null {
+  if (move[0] === 'x' || move[0] === 'y' || move[0] === 'z') return null
+  const slice = move[0] === 'M' || move[0] === 'E' || move[0] === 'S'
+  const wide = move[0] === move[0].toLowerCase()
+  const face = slice ? ({ M: 'L', E: 'D', S: 'F' } as const)[move[0] as 'M' | 'E' | 'S'] : move[0].toUpperCase() as Face
+  const axis = face === 'U' || face === 'D' ? 1 : face === 'R' || face === 'L' ? 0 : 2
+  const positive = face === 'U' || face === 'R' || face === 'F'
+  const position: Position = [0, 0, 0]
+  const size: Position = [3.08, 3.08, 3.08]
+  position[axis] = slice ? 0 : (positive ? 1 : -1) * (wide ? 0.5 : 1)
+  size[axis] = wide ? 2.08 : 1.08
+  return { position, size }
+}
+
 export function inverseMove(move: string): string {
   return move.endsWith('2') ? move : move.endsWith("'") ? move[0] : `${move}'`
 }
 
 export function rotationForMove(move: string): { axis: 'x' | 'y' | 'z'; angle: number } {
-  const face = move[0] as Face
+  const face = (move[0] === 'M' ? 'L' : move[0] === 'E' ? 'D' : move[0] === 'S' ? 'F' : move[0].toUpperCase()) as Face
   const axis = face === 'U' || face === 'D' ? 'y' : face === 'R' || face === 'L' ? 'x' : 'z'
   const sign = face === 'D' || face === 'L' || face === 'B' ? -1 : 1
   const angle = -sign * (move.endsWith("'") ? -1 : 1) * (move.endsWith('2') ? Math.PI : Math.PI / 2)

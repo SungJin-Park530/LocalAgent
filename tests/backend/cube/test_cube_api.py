@@ -3,11 +3,12 @@ import os
 import random
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from backend.routers import cube
 from backend.services.cube_solver import service
-from backend.services.cube_solver.env import MOVES, SOLVED_STATE, apply_move, inverse_move
+from backend.services.cube_solver.env import MOVES, SOLVED_STATE, VALID_MOVES, _whole_cube_rotation, apply_move, inverse_move
 
 
 @pytest.fixture
@@ -62,12 +63,113 @@ def test_move_inverses_and_input_validation(client):
     assert client.post("/api/cube/scramble", json={"depth": 0}).status_code == 422
     assert client.post("/api/cube/scramble", json={"depth": 26}).status_code == 422
     assert client.post("/api/cube/apply-moves", json={"state": solved, "moves": ["X"]}).status_code == 422
+    assert client.post("/api/cube/apply-moves", json={"state": solved, "moves": ["Rw"]}).status_code == 422
     assert client.post("/api/cube/solve", json={"state": solved[:-1]}).status_code == 422
     assert client.post("/api/cube/solve", json={"state": [True] + solved[1:]}).status_code == 422
     assert client.post("/api/cube/solve", json={"state": solved, "max_nodes": 0}).status_code == 422
     invalid = solved.copy()
     invalid[4], invalid[13] = invalid[13], invalid[4]
     assert client.post("/api/cube/solve", json={"state": invalid}).status_code == 422
+
+
+def test_wide_moves_are_valid_and_invertible(client):
+    solved = SOLVED_STATE.tolist()
+    for move in VALID_MOVES:
+        moved = apply_move(solved, move).tolist()
+        response = client.post("/api/cube/apply-moves", json={"state": moved, "moves": [inverse_move(move)]})
+        assert response.status_code == 200
+        assert response.json() == {"state": solved, "is_solved": True}
+
+
+def test_wide_moves_rotate_centers_with_the_inner_slice():
+    solved = SOLVED_STATE.tolist()
+    expected_centers = {
+        "r": [2, 1, 3, 5, 4, 0],
+        "l": [5, 1, 0, 2, 4, 3],
+        "u": [0, 5, 1, 3, 2, 4],
+        "d": [0, 2, 4, 3, 5, 1],
+        "f": [4, 0, 2, 1, 3, 5],
+        "b": [1, 3, 2, 4, 0, 5],
+    }
+    for move, centers in expected_centers.items():
+        state = apply_move(solved, move).tolist()
+        assert state[4::9] == centers
+        assert tuple(centers) in service.CENTER_ORIENTATIONS
+
+    right_wide = apply_move(solved, "r").tolist()
+    assert [right_wide[index] for index in (4, 22, 31, 49)] == [2, 3, 5, 0]
+
+
+def test_slice_moves_rotate_centers_and_inverse_exactly(client):
+    solved = SOLVED_STATE.tolist()
+    expected_centers = {
+        "M": [5, 1, 0, 2, 4, 3],
+        "E": [0, 2, 4, 3, 5, 1],
+        "S": [4, 0, 2, 1, 3, 5],
+    }
+    for move, centers in expected_centers.items():
+        moved = apply_move(solved, move).tolist()
+        assert moved[4::9] == centers
+        for suffix in ("", "'", "2"):
+            notation = move + suffix
+            current = apply_move(solved, notation).tolist()
+            if suffix == "2":
+                assert current == apply_move(apply_move(solved, move), move).tolist()
+        response = client.post("/api/cube/apply-moves", json={"state": moved, "moves": [inverse_move(move)]})
+        assert response.status_code == 200
+        assert response.json() == {"state": solved, "is_solved": True}
+
+    assert client.post("/api/cube/apply-moves", json={"state": solved, "moves": ["M2", "E2", "S2"]}).status_code == 200
+
+
+def test_slice_permutations_match_face_and_whole_cube_compositions():
+    combinations = {
+        "M": ("R", "L'", "x'", (1, 0, 0), True),
+        "E": ("U", "D'", "y'", (0, 1, 0), True),
+        "S": ("F'", "B", "z", (0, 0, 1), False),
+    }
+    for move, (first, second, _, axis, inverse) in combinations.items():
+        composed = apply_move(apply_move(SOLVED_STATE, first), second)
+        composed = composed[_whole_cube_rotation(np.asarray(axis), inverse=inverse)]
+        assert np.array_equal(apply_move(SOLVED_STATE, move), composed)
+
+
+def test_cfop_solve_returns_ordered_sections(client, monkeypatch):
+    expected = {
+        "solved": True,
+        "moves": [],
+        "steps": 0,
+        "score": 1.0,
+        "elapsed_ms": 4.2,
+        "sections": [{"id": title.lower(), "title": title, "moves": []} for title in ("Cross", "F2L", "OLL", "PLL")],
+        "nodes_expanded": 0,
+        "step_states": [],
+    }
+    monkeypatch.setattr(cube.cfop_adapter, "solve_cfop", lambda state: expected)
+    response = client.post("/api/cube/solve", json={"state": SOLVED_STATE.tolist(), "method": "cfop"})
+    assert response.status_code == 200
+    assert response.json() == expected
+    assert client.post("/api/cube/solve", json={"state": SOLVED_STATE.tolist(), "method": "roux"}).status_code == 422
+
+
+def test_cfop_adapter_normalizes_solver_result(monkeypatch):
+    state = apply_move(SOLVED_STATE, "R").tolist()
+    solver_result = {
+        "moves": ["R'"],
+        "score": 0.85,
+        "sections": {"Cross": ["R'"], "F2L": [], "OLL": [], "PLL": []},
+    }
+    monkeypatch.setattr(cube.cfop_adapter, "_load_solver", lambda: lambda current: solver_result)
+
+    result = cube.cfop_adapter.solve_cfop(state)
+
+    assert result["solved"] is True
+    assert result["moves"] == ["R'"]
+    assert result["steps"] == 1
+    assert result["score"] == 0.85
+    assert [section["title"] for section in result["sections"]] == ["Cross", "F2L", "OLL", "PLL"]
+    assert result["sections"][0]["moves"] == result["moves"]
+    assert result["step_states"] == [SOLVED_STATE.tolist()]
 
 
 def test_solved_state_does_not_load_model(client, monkeypatch, tmp_path):

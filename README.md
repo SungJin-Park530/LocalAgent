@@ -91,11 +91,13 @@ npm run dev
 ### 루빅스 큐브 API
 
 - `POST /api/cube/scramble`: `depth`(기본 8, 1~25)로 섞은 `state`와 `scramble_moves`를 반환합니다.
-- `POST /api/cube/apply-moves`: `state`와 `moves`를 적용하고 새 상태와 `is_solved`를 반환합니다.
-- `POST /api/cube/solve`: `state`와 선택적 `max_nodes`(기본 30000, 최대 100000)를 받아 해법과 각 수순 후의 `step_states`를 반환합니다. 노드 제한 내 풀이에 실패하면 `solved`는 `false`입니다.
+- `POST /api/cube/apply-moves`: `state`와 `moves`를 적용하고 새 상태와 `is_solved`를 반환합니다. 기본 면 회전(`R`, `R'`, `R2`)과 와이드 회전(`r`, `r'`, `r2`) 표기를 지원합니다.
+- `POST /api/cube/solve`: `state`, 선택적 `max_nodes`(기본 30000, 최대 100000), `method`(`shortest` 기본값 또는 `cfop`)를 받아 해법과 각 수순 후의 `step_states`를 반환합니다. CFOP 응답은 `score`와 `Cross`, `F2L`, `OLL`, `PLL` 섹션을 포함합니다. 최단거리 풀이가 노드 제한 내 풀이에 실패하면 `solved`는 `false`입니다.
 - `POST /api/cube/explain`: `state`, `moves`, 선택적 `question`을 활성 채팅방의 Ollama 모델에 전달해 `explanation`을 반환합니다. Ollama에 연결할 수 없거나 모델을 사용할 수 없으면 HTTP 503을 반환합니다.
 
-상태는 U, R, F, D, L, B 면 순서의 54개 정수 배열이며 각 면은 바깥에서 본 행 우선 순서입니다. 색상은 순서대로 0~5이고 각 색상은 9개, 중심은 고정되어야 합니다. 이 검증은 물리적 도달 가능성을 보장하지 않습니다. 회전은 `R`, `R'`, `R2`처럼 표기합니다. 학습된 휴리스틱을 사용하는 가중치 A*는 최단 해법이나 제한 내 성공을 보장하지 않습니다.
+상태는 U, R, F, D, L, B 면 순서의 54개 정수 배열이며 각 면은 바깥에서 본 행 우선 순서입니다. 색상은 순서대로 0~5이고 각 색상은 9개여야 하며, 센터 배열은 큐브 전체 회전으로 가능한 방향이어야 합니다. 이 검증은 그 밖의 물리적 도달 가능성을 보장하지 않습니다. 회전은 `R`, `R'`, `R2`처럼 표기합니다. 학습된 휴리스틱을 사용하는 가중치 A*는 최단 해법이나 제한 내 성공을 보장하지 않습니다.
+
+CFOP 풀이를 사용하려면 별도 `rubiks-ml-solver` 워크스페이스의 `cfop/solver.py`와 관련 CFOP 파일이 import 가능하도록 `RUBIKS_ML_SOLVER_PATH`를 해당 워크스페이스 루트로 설정해야 합니다. 패키지를 찾을 수 없으면 `method: "cfop"` 요청은 HTTP 503을 반환합니다.
 
 신뢰할 수 있는 `rubiks-ml-solver/artifacts/value_net_mvp.pt`를 `backend/artifacts/cube/value_net_mvp.pt`에 배치해야 합니다. PyTorch에서 CUDA를 사용할 수 있으면 풀이 중 GPU를 사용하고, 끝나면 가중치를 CPU로 반환합니다. GPU용 PyTorch 설치는 환경에 맞는 공식 배포판을 사용하세요. 체크포인트가 없으면 미완성 상태의 풀이 요청은 HTTP 503을 반환합니다.
 
