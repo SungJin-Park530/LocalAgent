@@ -154,7 +154,6 @@ def test_graph_prepares_context_before_subsequent_requests(monkeypatch, tmp_path
     monkeypatch.setattr("engine.MODEL_PROFILES", {"test": {"name": "test", "options": {"num_ctx": 4096, "num_predict": 100}}})
     monkeypatch.setattr("engine.DEFAULT_PROFILE", "test")
     monkeypatch.setattr("engine.CHECKPOINT_DB_PATH", str(tmp_path / "checkpoints.db"))
-    monkeypatch.setattr("engine.classify_intent", lambda message: ("chat", 1.0))
     monkeypatch.setattr("engine.assemble_system_prompt", lambda *args, **kwargs: "system")
     monkeypatch.setattr("engine._select_target_tools", lambda *args: [])
     context = {"room_id": "test"}
@@ -197,7 +196,6 @@ def test_graph_rechecks_context_after_large_tool_result(monkeypatch, tmp_path):
     monkeypatch.setattr("engine.MODEL_PROFILES", {"test": {"name": "test", "options": {"num_ctx": 4096, "num_predict": 100}}})
     monkeypatch.setattr("engine.DEFAULT_PROFILE", "test")
     monkeypatch.setattr("engine.CHECKPOINT_DB_PATH", str(tmp_path / "checkpoints.db"))
-    monkeypatch.setattr("engine.classify_intent", lambda message: ("chat", 1.0))
     monkeypatch.setattr("engine.assemble_system_prompt", lambda *args, **kwargs: "system")
     monkeypatch.setattr("engine.room_manager.ROOM_STATE_PATH", str(store.db_path))
     monkeypatch.setattr("engine.workspace_tools", lambda *args: [large_result])

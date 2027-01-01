@@ -96,29 +96,14 @@ def test_model_and_anchor_embeddings_are_cached_on_cpu(monkeypatch):
     ]
 
 
-def test_router_records_missing_selected_group(monkeypatch):
-    from langchain_core.messages import HumanMessage
-
-    monkeypatch.setattr(
-        engine, "classify_intent", lambda query: ("files", 0.81)
-    )
-    result = engine.router_node({
-        "messages": [HumanMessage(content="폴더 파일을 찾아줘")],
-        "selected_tools": ["browser"],
-    })
-
-    assert result == {
-        "route": "files",
-        "route_score": 0.81,
-        "missing_tool": "files",
-    }
-
-
 def test_chat_routes_never_bind_generic_tools():
+    from tools import TOOL_REGISTRY
     dedicated = engine.workspace_tools("room", {})
-    generic = list(engine.TOOL_REGISTRY.values())
+    generic = list(TOOL_REGISTRY.values())
     expected = {"update_memory", "append_memory", "update_document", "append_document"}
     for route in ("browser", "files", "web", "time", "chat"):
         names = {item.name for item in engine._select_target_tools(route, ["browser", "files", "web"], generic + dedicated)}
-        assert names == expected
+        assert names == set()
+    for route in expected:
+        assert {item.name for item in engine._select_target_tools(route, [], generic + dedicated)} == {route}
     assert engine._select_target_tools("chat", [], []) == []

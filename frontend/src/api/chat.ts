@@ -14,7 +14,7 @@ const roomPath = (roomId: string): string => `/api/chat/rooms/${encodeURICompone
 
 export type WorkspaceKind = 'memory' | 'document'
 export interface WorkspaceItem { content: string; updated_by: 'user' | 'agent'; updated_at: string | null; version: number }
-export type RoomWorkspace = Record<WorkspaceKind, WorkspaceItem>
+export type RoomWorkspace = { memory: WorkspaceItem; document: WorkspaceItem & { previous_content: string } }
 
 export const chatApi = {
   getOptions: (): Promise<ChatRoomOptions> => request('/api/chat/options'),
@@ -24,7 +24,6 @@ export const chatApi = {
   saveWorkspace: (roomId: string, kind: WorkspaceKind, content: string, expected_version: number): Promise<RoomWorkspace> => request(`${roomPath(roomId)}/workspace/${kind}`, 'PUT', { content, expected_version }),
   createRoom: (body: CreateRoomRequest): Promise<CreateRoomResult> => request('/api/chat/rooms', 'POST', body),
   updateRoom: (roomId: string, body: UpdateRoomRequest): Promise<ChatRoom> => request(roomPath(roomId), 'PATCH', body),
-  declineToolApproval: (roomId: string, messageIndex: number): Promise<ChatRoom> => request(`${roomPath(roomId)}/messages/${messageIndex}/tool-approval`, 'POST', { action: 'decline' }),
   deleteRoom: (roomId: string): Promise<DeleteRoomResult> => request(roomPath(roomId), 'DELETE'),
   cancel: (roomId: string): Promise<ChatCancelResult> => request(`${roomPath(roomId)}/cancel`, 'POST'),
 }

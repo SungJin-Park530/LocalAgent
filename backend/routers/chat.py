@@ -41,10 +41,6 @@ class ChatInput(BaseModel):
     profile_key: str | None = None
 
 
-class ToolApprovalInput(BaseModel):
-    action: Literal["approve", "decline"]
-
-
 class WorkspaceUpdate(BaseModel):
     content: str
     expected_version: int = Field(ge=0)
@@ -193,9 +189,9 @@ class ChatStream:
         self.key = "chat:" + room_id
         self.blocks = []
         self.pending_tools = []
-        self.tool_approval = None
         self.memory_updated = False
         self.document_updated = False
+        self.fallback_emitted = False
         self.generator = None
         self.closed = False
         self.lock = Lock()
@@ -231,13 +227,6 @@ class ChatStream:
             self._append_text("text", event.get("content", ""))
         elif event_type == "thinking_limit_reached":
             self._append_text("think", "\n\n[" + event.get("content", "").strip() + "]")
-        elif event_type == "tool_approval":
-            approval = event.get("tool_approval", {})
-            required = approval.get("required_tools")
-            labels = approval.get("required_tool_labels")
-            if (isinstance(required, list) and required and all(isinstance(tool, str) and tool in room_manager.TOOL_GROUP_SCHEMAS for tool in required)
-                    and isinstance(labels, list) and len(labels) == len(required) and all(isinstance(label, str) for label in labels)):
-                self.tool_approval = {"status": "pending", "required_tools": required, "required_tool_labels": labels, "original_prompt": self.message}
         elif event_type == "workspace_updated":
             self.memory_updated = self.memory_updated or bool(event.get("memory_updated"))
             self.document_updated = self.document_updated or bool(event.get("document_updated"))
@@ -258,8 +247,6 @@ class ChatStream:
                     if self.memory_updated or self.document_updated:
                         response["memory_updated"] = self.memory_updated
                         response["document_updated"] = self.document_updated
-                    if self.tool_approval and not self.cancel_event.is_set():
-                        response["tool_approval"] = self.tool_approval
                     room["messages"][self.message_index] = response
                     room["context"] = self.room["context"]
                     _save(state)
@@ -293,6 +280,18 @@ class ChatStream:
                     event = next(self.generator)
                 except StopIteration:
                     cancelled = self.cancel_event.is_set()
+                    assistant_text = "".join(block["content"] for block in self.blocks if block["type"] == "text")
+                    if not cancelled and not self.fallback_emitted and not assistant_text.strip():
+                        fallback = {
+                            (True, False): "장기기억 메모리를 업데이트했습니다.",
+                            (False, True): "문서를 업데이트했습니다.",
+                            (True, True): "장기기억 메모리와 문서를 업데이트했습니다.",
+                        }.get((self.memory_updated, self.document_updated))
+                        if fallback:
+                            self.fallback_emitted = True
+                            event = {"type": "text", "content": fallback}
+                            self._record(event)
+                            return format_sse_event("text", event)
                     self._finish()
                     return format_sse_event("cancelled" if cancelled else "done", {})
                 self._record(event)
@@ -330,10 +329,6 @@ def stream_room(room_id: str, data: ChatInput):
             raise HTTPException(status_code=409, detail="Room is generating")
         try:
             room["context"]["room_id"] = room.get("thread_id") or room_id
-            for message in room["messages"]:
-                approval = message.get("tool_approval") if isinstance(message, dict) else None
-                if isinstance(approval, dict) and approval.get("status") == "pending":
-                    approval["status"] = "expired"
             room["messages"].append({"role": "user", "content": data.message})
             room["messages"].append({"role": "assistant", "blocks": []})
             message_index = len(room["messages"]) - 1
@@ -345,26 +340,6 @@ def stream_room(room_id: str, data: ChatInput):
             raise
     yield_comfy_vram()
     return response
-
-
-@router.post("/rooms/{room_id}/messages/{message_index}/tool-approval")
-def decide_tool_approval(room_id: str, message_index: int, data: ToolApprovalInput):
-    key = "chat:" + room_id
-    with room_state_lock:
-        state = room_manager.load_room_state()
-        room = _room(state, room_id)
-        _ensure_idle(room_id)
-        if message_index < 0 or message_index >= len(room["messages"]):
-            raise HTTPException(status_code=404, detail="Message not found")
-        message = room["messages"][message_index]
-        approval = message.get("tool_approval") if isinstance(message, dict) and message.get("role") == "assistant" else None
-        if message_index != len(room["messages"]) - 1 or not isinstance(approval, dict) or approval.get("status") != "pending":
-            raise HTTPException(status_code=409, detail="Approval is no longer pending")
-        if data.action == "decline":
-            approval["status"] = "declined"
-            _save(state)
-            return room
-        raise HTTPException(status_code=409, detail="General chat tools are no longer available")
 
 
 @router.post("/rooms/{room_id}/cancel")

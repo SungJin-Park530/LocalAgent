@@ -17,10 +17,6 @@ export function useChatStream() {
     return runStream(roomId, `/api/chat/rooms/${encodeURIComponent(roomId)}/stream`, request)
   }
 
-  async function approve(roomId: string, messageIndex: number): Promise<void> {
-    return runStream(roomId, `/api/chat/rooms/${encodeURIComponent(roomId)}/messages/${messageIndex}/tool-approval`, { action: 'approve' })
-  }
-
   async function runStream(roomId: string, url: string, request: unknown): Promise<void> {
     if (stream.isActive()) throw new Error('A stream is already running')
     setBlocks([])
@@ -55,5 +51,5 @@ export function useChatStream() {
     }, ['done'])
   }
 
-  return { run, approve, cancel: stream.cancel, isRunning: stream.isRunning, status: stream.status, error: stream.error, blocks, workspaceUpdate }
+  return { run, cancel: stream.cancel, isRunning: stream.isRunning, status: stream.status, error: stream.error, blocks, workspaceUpdate }
 }

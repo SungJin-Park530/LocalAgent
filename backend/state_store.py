@@ -47,7 +47,7 @@ class StateStore:
         statements = [
             "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS chat_rooms (room_id TEXT PRIMARY KEY, name TEXT, model TEXT, persona TEXT, custom_prompt TEXT, selected_tools_json TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS room_workspace (room_id TEXT NOT NULL REFERENCES chat_rooms(room_id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('memory', 'document')), content TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT 'user' CHECK (updated_by IN ('user', 'agent')), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, version INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, kind))",
+            "CREATE TABLE IF NOT EXISTS room_workspace (room_id TEXT NOT NULL REFERENCES chat_rooms(room_id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('memory', 'document')), content TEXT NOT NULL DEFAULT '', previous_content TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT 'user' CHECK (updated_by IN ('user', 'agent')), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, version INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, kind))",
             "CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL REFERENCES chat_rooms(room_id) ON DELETE CASCADE, msg_index INTEGER NOT NULL, role TEXT, content TEXT, metadata_json TEXT NOT NULL, created_at TEXT, feedback INTEGER DEFAULT NULL, UNIQUE (room_id, msg_index))",
             "CREATE TABLE IF NOT EXISTS coding_workspaces (workspace_id TEXT PRIMARY KEY, project_name TEXT, root_path TEXT, connected INTEGER, active_task_id TEXT, coding_model_config_json TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS coding_tasks (task_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES coding_workspaces(workspace_id) ON DELETE CASCADE, title TEXT, created_at TEXT, updated_at TEXT, position INTEGER NOT NULL, extra_json TEXT NOT NULL)",
@@ -64,14 +64,17 @@ class StateStore:
         with self._connect() as connection:
             if not connection.execute("SELECT 1 FROM chat_rooms WHERE room_id=?", (room_id,)).fetchone():
                 raise KeyError(room_id)
-            rows = connection.execute("SELECT kind, content, updated_by, updated_at, version FROM room_workspace WHERE room_id=?", (room_id,)).fetchall()
+            rows = connection.execute("SELECT kind, content, updated_by, updated_at, version, previous_content FROM room_workspace WHERE room_id=?", (room_id,)).fetchall()
         return self._workspace_from_rows(rows)
 
     @staticmethod
     def _workspace_from_rows(rows):
         result = {kind: {"content": "", "updated_by": "user", "updated_at": None, "version": 0} for kind in ("memory", "document")}
-        for kind, content, updated_by, updated_at, version in rows:
+        result["document"]["previous_content"] = ""
+        for kind, content, updated_by, updated_at, version, previous_content in rows:
             result[kind] = {"content": content, "updated_by": updated_by, "updated_at": updated_at, "version": version}
+            if kind == "document":
+                result[kind]["previous_content"] = previous_content
         return result
 
     def write_room_workspace(self, room_id, kind, content, updated_by, *, append=False, expected_version=None):
@@ -86,8 +89,8 @@ class StateStore:
             if expected_version is not None and version != expected_version:
                 raise ValueError("Workspace version conflict")
             new_content = old_content + content if append else content
-            connection.execute("INSERT INTO room_workspace (room_id, kind, content, updated_by, updated_at, version) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?) ON CONFLICT(room_id, kind) DO UPDATE SET content=excluded.content, updated_by=excluded.updated_by, updated_at=excluded.updated_at, version=excluded.version", (room_id, kind, new_content, updated_by, version + 1))
-            rows = connection.execute("SELECT kind, content, updated_by, updated_at, version FROM room_workspace WHERE room_id=?", (room_id,)).fetchall()
+            connection.execute("INSERT INTO room_workspace (room_id, kind, content, previous_content, updated_by, updated_at, version) VALUES (?, ?, ?, '', ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?) ON CONFLICT(room_id, kind) DO UPDATE SET previous_content=CASE WHEN excluded.kind='document' AND room_workspace.content IS NOT excluded.content THEN room_workspace.content ELSE room_workspace.previous_content END, content=excluded.content, updated_by=excluded.updated_by, updated_at=excluded.updated_at, version=excluded.version", (room_id, kind, new_content, updated_by, version + 1))
+            rows = connection.execute("SELECT kind, content, updated_by, updated_at, version, previous_content FROM room_workspace WHERE room_id=?", (room_id,)).fetchall()
             connection.commit()
         return self._workspace_from_rows(rows)
 
@@ -207,6 +210,9 @@ class StateStore:
         self._delete_missing(connection, "coding_workspaces", {}, "workspace_id", set(workspaces))
 
     def _upgrade_schema(self, connection):
+        workspace_columns = {row[1] for row in connection.execute("PRAGMA table_info(room_workspace)")}
+        if workspace_columns and "previous_content" not in workspace_columns:
+            connection.execute("ALTER TABLE room_workspace ADD COLUMN previous_content TEXT NOT NULL DEFAULT ''")
         generation_columns = {row[1] for row in connection.execute("PRAGMA table_info(image_generations)")}
         for column in ("base_prompt", "base_negative_prompt"):
             if generation_columns and column not in generation_columns:

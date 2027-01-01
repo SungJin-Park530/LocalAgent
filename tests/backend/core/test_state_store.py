@@ -7,6 +7,25 @@ import pytest
 from backend.state_store import StateStore
 
 
+def test_document_previous_content_migrates_and_tracks_changes(tmp_path):
+    db_path = tmp_path / "app_state.db"
+    store = StateStore(db_path)
+    store.save_chat({"rooms": {"room": {"messages": []}}})
+    store.write_room_workspace("room", "document", "first", "user")
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("ALTER TABLE room_workspace DROP COLUMN previous_content")
+    store = StateStore(db_path)
+    assert store.get_room_workspace("room")["document"]["previous_content"] == ""
+    result = store.write_room_workspace("room", "document", " second", "agent", append=True)
+    assert result["document"]["previous_content"] == "first"
+    assert "previous_content" not in result["memory"]
+    result = store.write_room_workspace("room", "document", "first second", "user")
+    assert result["document"]["previous_content"] == "first"
+    with pytest.raises(ValueError):
+        store.write_room_workspace("room", "document", "lost", "user", expected_version=1)
+    assert store.get_room_workspace("room")["document"]["previous_content"] == "first"
+
+
 def test_room_workspace_isolated_versioned_and_deleted_with_room(tmp_path):
     store = StateStore(tmp_path / "app_state.db")
     store.save_chat({"rooms": {"one": {"messages": []}, "two": {"messages": []}}})

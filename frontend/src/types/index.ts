@@ -36,20 +36,12 @@ export interface ChatToolBlock {
 
 export type ChatBlock = ChatTextBlock | ChatToolBlock
 
-export interface ToolApproval {
-  status: 'pending' | 'approved' | 'declined' | 'expired'
-  required_tools: ToolGroup[]
-  required_tool_labels: string[]
-  original_prompt: string
-}
-
 export interface ChatRoleMessage {
   id?: string
   feedback?: MessageFeedback
   role: string
   content?: string
   blocks?: ChatBlock[]
-  tool_approval?: ToolApproval
 }
 
 export interface LegacyChatToolResult {

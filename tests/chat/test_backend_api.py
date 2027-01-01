@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+import pytest
+
 from backend.routers import chat
 from backend.runtime import cancellation_registry
 from backend.state_store import StateStore
@@ -22,6 +24,16 @@ def test_workspace_api_is_room_scoped_and_rejects_stale_saves(client):
     assert client.put(path + "/unknown", json={"content": "", "expected_version": 0}).status_code == 422
 
 
+def test_document_api_returns_previous_content_only_for_document(client):
+    room_id = client.post("/api/chat/rooms", json={"name": "document"}).json()["room_id"]
+    path = f"/api/chat/rooms/{room_id}/workspace"
+    assert client.put(path + "/document", json={"content": "이전", "expected_version": 0}).json()["document"]["previous_content"] == ""
+    response = client.put(path + "/document", json={"content": "수정", "expected_version": 1})
+    assert response.json()["document"]["previous_content"] == "이전"
+    assert "previous_content" not in response.json()["memory"]
+    assert client.get(path).json()["document"]["previous_content"] == "이전"
+
+
 def test_workspace_update_signal_is_streamed_and_persisted(client, monkeypatch, parse_events):
     room_id = client.post("/api/chat/rooms", json={"name": "signals"}).json()["room_id"]
     monkeypatch.setattr(chat, "run_agent_engine", lambda **kwargs: iter([
@@ -33,6 +45,98 @@ def test_workspace_update_signal_is_streamed_and_persisted(client, monkeypatch, 
     message = client.get(f"/api/chat/rooms/{room_id}").json()["messages"][-1]
     assert message["memory_updated"] is True
     assert message["document_updated"] is False
+
+
+@pytest.mark.parametrize(("memory", "document", "expected"), [
+    (True, False, "장기기억 메모리를 업데이트했습니다."),
+    (False, True, "문서를 업데이트했습니다."),
+    (True, True, "장기기억 메모리와 문서를 업데이트했습니다."),
+])
+def test_workspace_update_empty_text_emits_and_persists_fallback(client, monkeypatch, parse_events, memory, document, expected):
+    room_id = client.post("/api/chat/rooms", json={"name": "fallback"}).json()["room_id"]
+    monkeypatch.setattr(chat, "run_agent_engine", lambda **kwargs: iter([
+        {"type": "workspace_updated", "memory_updated": memory, "document_updated": document},
+        {"type": "think", "content": "생각"},
+        {"type": "text", "content": " \n"},
+    ]))
+    events = parse_events(client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "수정"}))
+    assert [event["type"] for event in events] == ["workspace_updated", "think", "text", "text", "done"]
+    assert events[-2]["payload"]["content"] == expected
+    blocks = client.get(f"/api/chat/rooms/{room_id}").json()["messages"][-1]["blocks"]
+    assert "".join(block["content"] for block in blocks if block["type"] == "text").strip() == expected
+
+
+@pytest.mark.parametrize("content", ["완료", "가", "  완료  "])
+def test_workspace_update_existing_text_has_no_fallback(client, monkeypatch, parse_events, content):
+    room_id = client.post("/api/chat/rooms", json={"name": "answer"}).json()["room_id"]
+    monkeypatch.setattr(chat, "run_agent_engine", lambda **kwargs: iter([
+        {"type": "workspace_updated", "memory_updated": True, "document_updated": True},
+        {"type": "text_chunk", "content": content},
+    ]))
+    events = parse_events(client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "수정"}))
+    assert [event["type"] for event in events] == ["workspace_updated", "text_chunk", "done"]
+    assert events[1]["payload"]["content"] == content
+
+
+def test_workspace_update_error_does_not_emit_fallback(client, monkeypatch, parse_events):
+    room_id = client.post("/api/chat/rooms", json={"name": "failure"}).json()["room_id"]
+    def fake_agent(**kwargs):
+        yield {"type": "workspace_updated", "memory_updated": True}
+        raise RuntimeError("model failure")
+    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
+    events = parse_events(client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "수정"}))
+    assert [event["type"] for event in events] == ["workspace_updated", "error"]
+    assert events[-1]["payload"]["detail"] == "model failure"
+
+
+def test_workspace_update_cancel_does_not_emit_fallback(client, monkeypatch, parse_events):
+    room_id = client.post("/api/chat/rooms", json={"name": "cancel"}).json()["room_id"]
+    entered, resume = Event(), Event()
+    def fake_agent(**kwargs):
+        yield {"type": "workspace_updated", "document_updated": True}
+        entered.set()
+        assert resume.wait(5)
+    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(client.post, f"/api/chat/rooms/{room_id}/stream", json={"message": "수정"})
+        try:
+            assert entered.wait(5)
+            assert client.post(f"/api/chat/rooms/{room_id}/cancel").status_code == 200
+        finally:
+            resume.set()
+        events = parse_events(future.result(timeout=10))
+    assert [event["type"] for event in events] == ["workspace_updated", "cancelled"]
+
+
+def test_workspace_update_blank_model_response_runs_fallback_through_graph(client, monkeypatch, parse_events, tmp_path):
+    import engine
+    from langchain_core.messages import AIMessageChunk
+
+    room_id = client.post("/api/chat/rooms", json={"name": "graph"}).json()["room_id"]
+    calls = []
+    class Model:
+        def __init__(self, **kwargs):
+            self.model, self.num_ctx, self.num_predict = kwargs["model"], kwargs["num_ctx"], kwargs["num_predict"]
+
+        def bind_tools(self, tools):
+            return self
+
+        def stream(self, messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                yield AIMessageChunk(content="", tool_calls=[{"name": "update_document", "args": {"content": "수정된 문서"}, "id": "call-1"}])
+            else:
+                yield AIMessageChunk(content="", response_metadata={"done_reason": "stop"})
+
+    monkeypatch.setattr(engine, "ChatOllama", Model)
+    monkeypatch.setattr(engine, "CHECKPOINT_DB_PATH", str(tmp_path / "checkpoints.db"))
+    monkeypatch.setattr(engine, "assemble_system_prompt", lambda *args, **kwargs: "system")
+    events = parse_events(client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "문서를 수정해"}))
+    assert [event["type"] for event in events][-2:] == ["text", "done"]
+    assert events[-2]["payload"]["content"] == "문서를 업데이트했습니다."
+    assert len(calls) == 3
+    assert "짧고 자연스럽게 안내" in calls[0][0].content
+    assert client.get(f"/api/chat/rooms/{room_id}/workspace").json()["document"]["content"] == "수정된 문서"
 
 
 def test_message_feedback_persists_and_toggles(client, monkeypatch):
@@ -78,52 +182,9 @@ def test_chat_crud_and_stream(client, monkeypatch, parse_events):
     assert client.delete(f"/api/chat/rooms/{room_id}").status_code == 200
 
 
-def test_legacy_tool_approval_is_rejected(client, monkeypatch, parse_events):
-    calls = []
-
-    def fake_agent(**kwargs):
-        calls.append(kwargs)
-        if "web" not in kwargs["selected_tools"]:
-            yield {"type": "text", "content": "웹 도구를 활성화할까요?"}
-            yield {"type": "tool_approval", "tool_approval": {"required_tools": ["web"], "required_tool_labels": ["웹·쇼핑 검색"], "original_prompt": "untrusted"}}
-        else:
-            yield {"type": "text", "content": "검색 결과"}
-
-    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
-    room_id = client.post("/api/chat/rooms", json={"name": "Test", "selected_tools": ["files"]}).json()["room_id"]
-    prefix = f"/api/chat/rooms/{room_id}"
-    response = client.post(f"{prefix}/stream", json={"message": "원문 요청"})
-    assert [event["type"] for event in parse_events(response)] == ["text", "tool_approval", "done"]
-    room = client.get(prefix).json()
-    assert room["messages"][1]["tool_approval"] == {"status": "pending", "required_tools": ["web"], "required_tool_labels": ["웹·쇼핑 검색"], "original_prompt": "원문 요청"}
-    response = client.post(f"{prefix}/messages/1/tool-approval", json={"action": "approve"})
-    assert response.status_code == 409
-    room = client.get(prefix).json()
-    assert room["selected_tools"] == ["files"]
-    assert room["messages"][1]["tool_approval"]["status"] == "pending"
-    assert len(calls) == 1
-
-
-def test_tool_approval_decline_and_expiration(client, monkeypatch):
-    def fake_agent(**kwargs):
-        yield {"type": "text", "content": "승인하시겠습니까?"}
-        yield {"type": "tool_approval", "tool_approval": {"required_tools": ["browser"], "required_tool_labels": ["브라우저 기록"]}}
-
-    monkeypatch.setattr(chat, "run_agent_engine", fake_agent)
+def test_legacy_tool_approval_endpoint_is_removed(client):
     room_id = client.post("/api/chat/rooms", json={"name": "Test"}).json()["room_id"]
-    prefix = f"/api/chat/rooms/{room_id}"
-    client.post(f"{prefix}/stream", json={"message": "첫 요청"})
-    response = client.post(f"{prefix}/messages/1/tool-approval", json={"action": "decline"})
-    assert response.json()["messages"][1]["tool_approval"]["status"] == "declined"
-    assert client.get(prefix).json()["selected_tools"] == []
-    assert client.post(f"{prefix}/messages/1/tool-approval", json={"action": "approve"}).status_code == 409
-    client.post(f"{prefix}/stream", json={"message": "두 번째 요청"})
-    client.post(f"{prefix}/stream", json={"message": "세 번째 요청"})
-    room = client.get(prefix).json()
-    assert room["messages"][3]["tool_approval"]["status"] == "expired"
-    assert room["messages"][5]["tool_approval"]["status"] == "pending"
-    assert client.post(f"{prefix}/messages/3/tool-approval", json={"action": "approve"}).status_code == 409
-    assert client.post(f"{prefix}/messages/-1/tool-approval", json={"action": "approve"}).status_code == 404
+    assert client.post(f"/api/chat/rooms/{room_id}/messages/1/tool-approval", json={"action": "approve"}).status_code == 404
 
 
 def test_chat_settings_options_and_model_persistence(client, monkeypatch):

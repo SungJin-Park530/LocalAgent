@@ -24,16 +24,16 @@ afterEach(() => {
 })
 
 describe('streaming hooks', () => {
-  it('streams an approved tool request using the approval endpoint', async () => {
+  it('streams a chat request using the chat endpoint', async () => {
     const stream = streamResponse()
     const fetchMock = vi.fn().mockResolvedValue(stream.response)
     vi.stubGlobal('fetch', fetchMock)
     const { result } = renderHook(() => useChatStream())
     let running!: Promise<void>
-    act(() => { running = result.current.approve('room /', 2) })
+    act(() => { running = result.current.run('room /', { message: 'hi' }) })
     await waitFor(() => expect(result.current.isRunning).toBe(true))
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/chat/rooms/room%20%2F/messages/2/tool-approval')
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: 'approve' })
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/chat/rooms/room%20%2F/stream')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ message: 'hi' })
     act(() => {
       stream.controller.enqueue(event('text', { content: '완료' }))
       stream.controller.enqueue(event('done', {}))

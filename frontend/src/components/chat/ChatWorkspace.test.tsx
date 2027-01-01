@@ -135,3 +135,12 @@ it('renders assistant Markdown while preserving user text', async () => {
   expect(screen.getByText('블록 응답').tagName).toBe('STRONG')
   expect(screen.getByText('**사용자 원문**').tagName).not.toBe('STRONG')
 })
+
+it('preserves old chat text without showing legacy approval controls', async () => {
+  const room = { name: '채팅', thread_id: 'room', model: 'gemma4:12b', persona: null, custom_prompt: null, selected_tools: [], tools: [], context: {}, messages: [{ role: 'assistant', content: '기존 기록', tool_approval: { status: 'pending', required_tools: ['web'], required_tool_labels: ['웹'], original_prompt: '검색' } }] }
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ rooms: { room }, active_room_id: 'room' })))
+  render(<ChatWorkspace health={health} />)
+  await screen.findByText('기존 기록')
+  expect(screen.queryByRole('button', { name: '요청 취소' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '예, 활성화하고 진행' })).toBeNull()
+})

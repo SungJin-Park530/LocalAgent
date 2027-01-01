@@ -3,11 +3,19 @@ import json
 import pytest
 
 from config.intent_routes import INTENT_ANCHORS
-from engine import preflight_node, router_node
 from prompt_loader import assemble_system_prompt
 from room_manager import TOOL_GROUP_SCHEMAS, get_available_tool_keys
 from tools import ALL_SCHEMAS, TOOL_REGISTRY
 from tools import web_shopping
+
+
+def test_workflows_define_smart_pass_and_clarification_rules():
+    files_workflow = open("prompts/workflow/01_files_workflow.md", encoding="utf-8").read()
+    browser_workflow = open("prompts/workflow/02_browser_workflow.md", encoding="utf-8").read()
+    assert "즉시 실행 (Smart Pass)" in files_workflow
+    assert "어느 드라이브나 폴더에서 어떤 파일을 찾아드릴까요?" in files_workflow
+    assert "즉시 실행 (Smart Pass)" in browser_workflow
+    assert "키워드나 대략적인 시점" in browser_workflow
 
 
 def test_web_tool_group_is_registered_for_rooms_and_engine():
@@ -23,20 +31,6 @@ def test_web_tool_group_is_registered_for_rooms_and_engine():
     prompt = assemble_system_prompt(None, ["web"])
     assert "웹 및 쇼핑 검색 도구 명세" in prompt
     assert "검색어와 제외어 분리" in prompt
-
-
-def test_web_route_marks_missing_group_and_preflight_names_it(monkeypatch):
-    from langchain_core.messages import HumanMessage
-
-    monkeypatch.setattr("engine.classify_intent", lambda query: ("web", 0.9))
-    route_result = router_node({
-        "messages": [HumanMessage(content="IPS가 아닌 모니터")],
-        "selected_tools": [],
-    })
-    message = preflight_node({"missing_tool": route_result["missing_tool"]})
-
-    assert route_result["missing_tool"] == "web"
-    assert "[웹·쇼핑 검색]" in message["messages"][0].content
 
 
 def test_exclude_filter_drops_positive_option_and_keeps_negated_context():

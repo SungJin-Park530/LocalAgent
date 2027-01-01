@@ -1,4 +1,4 @@
-import { diffLines } from 'diff'
+import { buildDiff } from '../common/lineDiff'
 import { Check, Code2, FileCode2, GitCompareArrows, Pencil, Save, X } from 'lucide-react'
 import { Highlight, themes, type Language } from 'prism-react-renderer'
 import { useEffect, useRef, useState } from 'react'
@@ -17,8 +17,6 @@ interface CodeDiffViewerPaneProps {
   onOpenFile: (path: string) => void
 }
 
-type DiffLine = { kind: 'added' | 'removed' | 'unchanged'; text: string; oldLine?: number; newLine?: number }
-
 const languageByExtension: Record<string, Language> = {
   bash: 'bash', c: 'c', cpp: 'cpp', css: 'css', cs: 'csharp', go: 'go',
   html: 'markup', java: 'java', js: 'javascript', json: 'json', jsx: 'jsx',
@@ -29,37 +27,6 @@ const languageByExtension: Record<string, Language> = {
 function languageForPath(path: string | null): Language {
   const extension = path?.split('.').pop()?.toLowerCase() ?? ''
   return languageByExtension[extension] ?? 'text'
-}
-
-function normalizedLines(value: string): string {
-  const withoutFinalNewline = value.replace(/\r\n/g, '\n').replace(/\n$/, '')
-  return withoutFinalNewline ? `${withoutFinalNewline}\n` : ''
-}
-
-function buildDiff(original: string, modified: string) {
-  const changes = diffLines(normalizedLines(original), normalizedLines(modified))
-  const lines: DiffLine[] = []
-  let oldLine = 0
-  let newLine = 0
-  let added = 0
-  let removed = 0
-
-  for (const change of changes) {
-    const texts = change.value.split('\n')
-    if (texts[texts.length - 1] === '') texts.pop()
-    for (const text of texts) {
-      if (change.added) {
-        added += 1
-        lines.push({ kind: 'added', text, newLine: ++newLine })
-      } else if (change.removed) {
-        removed += 1
-        lines.push({ kind: 'removed', text, oldLine: ++oldLine })
-      } else {
-        lines.push({ kind: 'unchanged', text, oldLine: ++oldLine, newLine: ++newLine })
-      }
-    }
-  }
-  return { lines, added, removed }
 }
 
 function ChangeCounts({ added, removed }: { added: number; removed: number }) {

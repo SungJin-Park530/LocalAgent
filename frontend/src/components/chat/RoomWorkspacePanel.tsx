@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react'
 import { PanelRightClose, RotateCcw, Save } from 'lucide-react'
 import { chatApi } from '../../api/chat'
 import type { RoomWorkspace, WorkspaceKind } from '../../api/chat'
+import { buildDiff } from '../common/lineDiff'
 
 type Draft = { content: string; version: number }
 type RoomState = { workspace?: RoomWorkspace; drafts: Partial<Record<WorkspaceKind, Draft>>; error?: string; saving?: boolean }
 
 export function RoomWorkspacePanel({ roomId, open, onClose, update }: { roomId: string | null; open: boolean; onClose: () => void; update: { roomId: string; sequence: number } | null }) {
   const [tab, setTab] = useState<WorkspaceKind>('memory')
+  const [documentMode, setDocumentMode] = useState<'edit' | 'diff'>('edit')
   const [rooms, setRooms] = useState<Record<string, RoomState>>({})
   const room = roomId ? rooms[roomId] : undefined
   const item = room?.workspace?.[tab]
@@ -21,7 +23,7 @@ export function RoomWorkspacePanel({ roomId, open, onClose, update }: { roomId: 
       if (!active) return
       setRooms(previous => {
         const old = previous[roomId] ?? { drafts: {} }
-        const merge = (kind: WorkspaceKind) => old.workspace && old.workspace[kind].version > workspace[kind].version ? old.workspace[kind] : workspace[kind]
+        const merge = <Kind extends WorkspaceKind,>(kind: Kind): RoomWorkspace[Kind] => old.workspace && old.workspace[kind].version > workspace[kind].version ? old.workspace[kind] : workspace[kind]
         return { ...previous, [roomId]: { ...old, workspace: { memory: merge('memory'), document: merge('document') }, error: undefined } }
       })
     }).catch(reason => {
@@ -64,7 +66,7 @@ export function RoomWorkspacePanel({ roomId, open, onClose, update }: { roomId: 
           if (drafts[savedTab]?.content === savedDraft.content) delete drafts[savedTab]
           else drafts[savedTab] = { ...drafts[savedTab]!, version: workspace[savedTab].version }
         }
-        const merge = (kind: WorkspaceKind) => current.workspace && current.workspace[kind].version > workspace[kind].version ? current.workspace[kind] : workspace[kind]
+        const merge = <Kind extends WorkspaceKind,>(kind: Kind): RoomWorkspace[Kind] => current.workspace && current.workspace[kind].version > workspace[kind].version ? current.workspace[kind] : workspace[kind]
         return { ...previous, [savedRoom]: { ...current, saving: false, drafts, workspace: { memory: merge('memory'), document: merge('document') } } }
       })
     } catch (reason) {
@@ -73,7 +75,7 @@ export function RoomWorkspacePanel({ roomId, open, onClose, update }: { roomId: 
         const workspace = await chatApi.getWorkspace(savedRoom)
         setRooms(previous => {
           const current = previous[savedRoom]
-          const merge = (kind: WorkspaceKind) => current.workspace && current.workspace[kind].version > workspace[kind].version ? current.workspace[kind] : workspace[kind]
+          const merge = <Kind extends WorkspaceKind,>(kind: Kind): RoomWorkspace[Kind] => current.workspace && current.workspace[kind].version > workspace[kind].version ? current.workspace[kind] : workspace[kind]
           return { ...previous, [savedRoom]: { ...current, workspace: { memory: merge('memory'), document: merge('document') } } }
         })
       } catch {}
@@ -86,10 +88,11 @@ export function RoomWorkspacePanel({ roomId, open, onClose, update }: { roomId: 
     <div data-ui="room-workspace-tabs" role="tablist" className="flex border-b border-slate-200 px-3">{(['memory', 'document'] as const).map(kind => <button key={kind} role="tab" type="button" aria-selected={tab === kind} onClick={() => setTab(kind)} className={`flex-1 border-b-2 px-3 py-3 text-sm font-medium ${tab === kind ? 'border-cyan-700 text-cyan-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{kind === 'memory' ? '장기기억' : '문서'}{room?.drafts[kind] ? ' *' : ''}</button>)}</div>
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
       {!roomId ? <p className="text-sm text-slate-500">채팅을 선택하세요.</p> : !item ? <p className="text-sm text-slate-500">불러오는 중...</p> : <>
+        {tab === 'document' && <div data-ui="document-view-toggle" role="group" aria-label="문서 보기" className="flex gap-1 border-b border-slate-200 pb-2"><button type="button" aria-pressed={documentMode === 'diff'} onClick={() => setDocumentMode('diff')} className={`rounded px-2 py-1 text-xs ${documentMode === 'diff' ? 'bg-slate-200 font-semibold' : 'text-slate-600'}`}>Diff 보기</button><button type="button" aria-pressed={documentMode === 'edit'} onClick={() => setDocumentMode('edit')} className={`rounded px-2 py-1 text-xs ${documentMode === 'edit' ? 'bg-slate-200 font-semibold' : 'text-slate-600'}`}>편집</button></div>}
         <div className="flex items-center justify-between text-xs text-slate-500"><span>마지막 수정: {item.updated_by === 'agent' ? '에이전트' : '나'}</span><span>{draft ? '편집 중' : '저장됨'}</span></div>
         {stale && <p role="alert" className="text-xs text-amber-700">서버 내용이 변경되었습니다. 편집 내용은 유지됩니다. 다시 불러오려면 변경 취소를 누르세요.</p>}
         {room?.error && <p role="alert" className="break-words text-xs text-red-700">{room.error}</p>}
-        <textarea data-ui="room-workspace-editor" aria-label={tab === 'memory' ? '장기기억' : '문서'} value={draft?.content ?? item.content} onChange={event => edit(event.target.value)} className="min-h-32 w-full flex-1 resize-none rounded border border-slate-300 p-3 text-sm leading-6 text-slate-800 outline-none focus:border-cyan-600" />
+        {tab === 'document' && documentMode === 'diff' && room?.workspace ? <div data-ui="document-diff-viewer" aria-label="문서 변경 내역" className="min-h-32 flex-1 overflow-auto text-sm leading-6">{!room.workspace.document.previous_content || room.workspace.document.previous_content === room.workspace.document.content ? <p className="text-slate-500">변경 내역이 없습니다.</p> : buildDiff(room.workspace.document.previous_content, room.workspace.document.content).lines.map((line, index) => <div key={index} className={`flex gap-2 ${line.kind === 'added' ? 'bg-emerald-50 text-emerald-900' : line.kind === 'removed' ? 'bg-rose-50 text-rose-900' : ''}`}><span className="w-4 shrink-0 text-center">{line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}</span><span className="min-w-0 whitespace-pre-wrap break-words">{line.text}</span></div>)}</div> : <textarea data-ui="room-workspace-editor" aria-label={tab === 'memory' ? '장기기억' : '문서'} value={draft?.content ?? item.content} onChange={event => edit(event.target.value)} className="min-h-32 w-full flex-1 resize-none rounded border border-slate-300 p-3 text-sm leading-6 text-slate-800 outline-none focus:border-cyan-600" />}
         <div className="flex justify-end gap-2"><button type="button" onClick={discard} disabled={!draft || room?.saving} className="flex items-center gap-1 rounded border border-slate-300 px-3 py-2 text-xs font-medium disabled:opacity-40"><RotateCcw size={14} />변경 취소</button><button data-ui="room-workspace-save-btn" type="button" onClick={() => void save()} disabled={!draft || stale || room?.saving} className="flex items-center gap-1 rounded bg-stark px-3 py-2 text-xs font-semibold text-slate-900 disabled:opacity-40"><Save size={14} />저장</button></div>
       </>}
       {roomId && !item && room?.error && <p role="alert" className="text-xs text-red-700">{room.error}</p>}
