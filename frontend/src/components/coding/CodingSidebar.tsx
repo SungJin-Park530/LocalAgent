@@ -94,10 +94,6 @@ export function CodingSidebar({
 
   return (
     <aside data-ui="side-coding-panel" aria-label="코딩 사이드바" className="flex h-full w-[260px] shrink-0 flex-col overflow-hidden border-r border-line bg-white">
-      <header data-ui="side-coding-header" className="flex h-16 shrink-0 items-center gap-2 border-b border-slate-200 px-4">
-        <span className="flex-1 text-[11px] font-bold text-slate-500">CODE</span>
-        {onClose && <button data-ui="coding-sidebar-close-btn" type="button" className="rounded p-2 text-slate-500 hover:bg-slate-100 lg:hidden" title="사이드바 닫기" aria-label="사이드바 닫기" onClick={onClose}><X size={17} /></button>}
-      </header>
       <div className="border-b border-line p-3">
         <div data-ui="side-coding-workspace-card" className="relative rounded-md border border-line bg-slate-50 p-3">
           <div className="flex items-start gap-2">
@@ -107,6 +103,7 @@ export function CodingSidebar({
               <div className="mt-1 truncate text-xs text-slate-500" title={workspace?.root_path}>{workspace?.root_path || '폴더를 선택해 주세요'}</div>
             </div>
             <button type="button" className={iconButton} title="워크스페이스 설정" aria-label="워크스페이스 설정" aria-expanded={settingsOpen} disabled={busy} onClick={() => setSettingsOpen(!settingsOpen)}><Settings size={16} /></button>
+            {onClose && <button data-ui="coding-sidebar-close-btn" type="button" className="rounded p-2 text-slate-500 hover:bg-slate-100 lg:hidden" title="사이드바 닫기" aria-label="사이드바 닫기" onClick={onClose}><X size={17} /></button>}
           </div>
           {settingsOpen && (
             <div data-ui="workspace-settings-popover" className="absolute right-0 top-full z-20 mt-1 w-full rounded-md border border-line bg-white p-2 shadow-lg" aria-label="워크스페이스 설정">

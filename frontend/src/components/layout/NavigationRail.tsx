@@ -37,7 +37,7 @@ export function NavigationRail({ mode, onModeChange }: NavigationRailProps) {
   ]
 
   return (
-    <aside data-ui="nav-rail" className="relative z-30 flex min-h-full w-[68px] shrink-0 flex-col items-center border-r border-line bg-rail py-4">
+    <aside data-ui="nav-rail" className="relative z-30 flex min-h-full w-[76px] shrink-0 flex-col items-center border-r border-line bg-rail py-4">
       <ArcReactor className="h-9 w-9 shrink-0 text-arc" />
       <nav aria-label="Main navigation" className="mt-8 flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto">
         {items.map(({ id, label, icon: Icon, mode: itemMode }) => {
@@ -57,7 +57,7 @@ export function NavigationRail({ mode, onModeChange }: NavigationRailProps) {
               }`}
             >
               <Icon size={20} aria-hidden="true" />
-              <span>{label}</span>
+              <span className="whitespace-nowrap">{label}</span>
             </button>
           )
         })}

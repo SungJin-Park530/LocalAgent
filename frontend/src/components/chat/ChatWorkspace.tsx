@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, LoaderCircle, Menu, MessageSquare, MoreVertical, PanelRightOpen, Pencil, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, LoaderCircle, Menu, MessageSquare, MoreVertical, PanelRightOpen, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react'
 import { chatApi } from '../../api/chat'
 import { messagesApi } from '../../api/messages'
 import { useChatStream } from '../../hooks/useChatStream'
@@ -15,6 +15,8 @@ import { ScrollToBottomButton } from '../common/ScrollToBottomButton'
 import { ChatRoomSettingsModal } from './ChatRoomSettingsModal'
 import { MessageActionBar } from './MessageActionBar'
 import { RoomWorkspacePanel } from './RoomWorkspacePanel'
+import { ChatMessageBubble } from './ChatMessageBubble'
+import { ChatComposer } from './ChatComposer'
 import type { RoomSettingsDraft } from './ChatRoomSettingsModal'
 
 function errorText(reason: unknown): string {
@@ -50,17 +52,10 @@ function Message({ message, approvalBusy = false, onFeedback }: { message: ChatM
   </details></div>
 
   const isUser = message.role === 'user'
-  return <div className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
-    {!isUser && <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-arc" title="J.A.R.V.I.S."><ArcReactor className="h-5 w-5" /></div>}
-    <div className="min-w-0 max-w-[85%] sm:max-w-3xl">
-      <div className={`mb-2 text-[11px] font-semibold ${isUser ? 'text-right text-slate-400' : 'text-slate-700'}`}>{isUser ? '나' : 'J.A.R.V.I.S.'}</div>
-      <div className={`rounded-md border px-4 py-3 text-sm leading-6 shadow-xs ${isUser ? 'border-[#BAE6FD] bg-[#F0F9FF] text-slate-900' : 'border-line bg-white text-slate-800'}`}>
-        {message.content && (isUser ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <MarkdownRenderer content={message.content} />)}
-        {message.blocks && <Blocks blocks={message.blocks} isUser={isUser} />}
-      </div>
-      {!isUser && <MessageActionBar messageId={message.id ?? ''} role="assistant" content={[message.content, ...(message.blocks ?? []).filter(block => block.type === 'text').map(block => 'content' in block ? block.content : '')].filter(Boolean).join('\n\n')} feedback={message.feedback ?? null} onFeedbackChange={onFeedback} disabled={approvalBusy || !message.id} />}
-    </div>
-  </div>
+  return <ChatMessageBubble isUser={isUser} footer={!isUser && <MessageActionBar messageId={message.id ?? ''} role="assistant" content={[message.content, ...(message.blocks ?? []).filter(block => block.type === 'text').map(block => 'content' in block ? block.content : '')].filter(Boolean).join('\n\n')} feedback={message.feedback ?? null} onFeedbackChange={onFeedback} disabled={approvalBusy || !message.id} />}>
+    {message.content && (isUser ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <MarkdownRenderer content={message.content} />)}
+    {message.blocks && <Blocks blocks={message.blocks} isUser={isUser} />}
+  </ChatMessageBubble>
 }
 
 export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaHealth> }) {
@@ -291,10 +286,12 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
 
   const liveMessage = pendingMessage?.roomId === activeRoomId ? pendingMessage : null
 
-  return <div className="relative flex h-full min-h-0 overflow-hidden bg-slate-50 text-slate-900">
+  return <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-slate-50 text-slate-900">
+    <StickyHeader breadcrumb="채팅" actions={<><button data-ui="room-workspace-open-btn" type="button" onClick={() => setWorkspaceOpen(previous => !previous)} aria-label="작업공간 열기" title="작업공간" aria-expanded={workspaceOpen} className="rounded p-2 text-slate-600 hover:bg-slate-100"><PanelRightOpen size={18} /></button><button data-ui="chat-room-settings-btn" type="button" disabled={!activeRoomId || busy || !!pendingMessage} onClick={() => { if (activeRoomId) setSettings({ mode: 'edit', roomId: activeRoomId }) }} title="채팅방 설정" aria-label="채팅방 설정" className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Settings2 size={15} /><span className="hidden sm:inline">채팅방 설정</span></button><button data-ui="chat-sidebar-toggle-btn" type="button" onClick={() => setSidebarOpen(previous => !previous)} className="rounded p-2 text-slate-600 hover:bg-slate-100 lg:hidden" title="채팅 목록 열기" aria-label="채팅 목록 열기" aria-expanded={sidebarOpen}><Menu size={19} /></button></>} />
+    <div className="relative flex min-h-0 flex-1">
     {sidebarOpen && <button type="button" className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setSidebarOpen(false)} aria-label="사이드바 닫기" title="사이드바 닫기" />}
     <aside data-ui="side-chats-panel" className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`} aria-label="채팅 사이드바">
-      <div data-ui="side-chats-header" className="flex h-16 items-center gap-2 border-b border-slate-200 px-4">
+      <div data-ui="side-chats-header" className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4">
         <span className="flex-1 text-[11px] font-bold text-slate-500">CHATS</span>
         <button data-ui="chat-room-create-btn" type="button" onClick={() => setSettings({ mode: 'create' })} disabled={busy || loading || !!pendingMessage} className="flex h-9 items-center gap-1.5 rounded-md border border-stark bg-white px-2.5 text-sm font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-40" title="새 채팅" aria-label="새 채팅"><Plus size={16} /> 새 채팅</button>
         <button data-ui="chat-sidebar-close-btn" type="button" onClick={() => setSidebarOpen(false)} className="rounded p-2 text-slate-500 hover:bg-slate-100 lg:hidden" title="사이드바 닫기" aria-label="사이드바 닫기"><X size={17} /></button>
@@ -326,7 +323,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     </div>, document.body)}
     {settings && (settings.mode === 'create' || rooms[settings.roomId]) && <ChatRoomSettingsModal mode={settings.mode} room={settings.mode === 'edit' ? rooms[settings.roomId] : undefined} availableModels={health.status?.models ?? []} onSave={saveSettings} onClose={() => setSettings(null)} />}
     <main data-ui="chat-main-pane" className="flex min-w-0 flex-1 flex-col">
-      <StickyHeader breadcrumb={activeRoom?.name ?? '채팅'} actions={<><button data-ui="room-workspace-open-btn" type="button" onClick={() => setWorkspaceOpen(previous => !previous)} aria-label="작업공간 열기" title="작업공간" aria-expanded={workspaceOpen} className="rounded p-2 text-slate-600 hover:bg-slate-100"><PanelRightOpen size={18} /></button><button data-ui="chat-room-settings-btn" type="button" disabled={!activeRoomId || busy || !!pendingMessage} onClick={() => { if (activeRoomId) setSettings({ mode: 'edit', roomId: activeRoomId }) }} className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Settings2 size={15} />채팅방 설정</button><button data-ui="chat-sidebar-toggle-btn" type="button" onClick={() => setSidebarOpen(previous => !previous)} className="rounded p-2 text-slate-600 hover:bg-slate-100 lg:hidden" title="채팅 목록 열기" aria-label="채팅 목록 열기" aria-expanded={sidebarOpen}><Menu size={19} /></button></>} />
+      <header data-ui="chat-conversation-header" className="flex h-14 shrink-0 items-center border-b border-line bg-white px-4 sm:px-5"><h1 className="truncate text-sm font-semibold text-slate-800">{activeRoom?.name ?? '채팅'}</h1></header>
       {error && <div role="alert" className="flex items-start gap-3 border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><span className="min-w-0 flex-1 break-words">{error}</span><button type="button" onClick={() => setError(null)} title="오류 닫기" aria-label="오류 닫기" className="rounded p-1 hover:bg-red-100"><X size={15} /></button></div>}
       <div ref={messagesContainer} data-ui="chat-message-stream" onScroll={event => { const container = event.currentTarget; followMessages.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 24 }} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         <div ref={messagesContent} className="mx-auto flex min-h-full max-w-4xl flex-col gap-5">
@@ -341,15 +338,13 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
         <ScrollToBottomButton containerRef={messagesContainer} contentRef={messagesContent} />
         <div className="mx-auto max-w-4xl">
           {pendingMessage && !busy && <button type="button" onClick={() => void mutate(() => reloadRoom(pendingMessage.roomId))} className="mb-2 text-sm font-medium text-cyan-700 underline" title="대화 기록 다시 불러오기">대화 기록 다시 불러오기</button>}
-          <form onSubmit={sendMessage} className="flex items-end gap-2 rounded-lg border border-slate-300 bg-white p-2 focus-within:border-cyan-600 focus-within:ring-2 focus-within:ring-cyan-100">
-            <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={handleDraftKeyDown} disabled={!activeRoom || !!pendingMessage} rows={2} placeholder="메시지 입력" aria-label="메시지 입력" className="max-h-48 min-h-12 min-w-0 flex-1 resize-y bg-transparent px-2 py-1.5 text-sm outline-none disabled:opacity-50" />
-            {stream.isRunning ? <button type="button" onClick={cancelStream} disabled={cancelling} title="생성 중단" aria-label="생성 중단" className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-stop text-white hover:bg-red-700 disabled:opacity-40"><Square size={16} fill="currentColor" /></button> : <button type="submit" disabled={!activeRoom || !draft.trim() || busy || !!pendingMessage} title="메시지 전송" aria-label="메시지 전송" className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-stark text-slate-900 hover:bg-amber-500 disabled:opacity-40"><Send size={17} /></button>}
-          </form>
+          <ChatComposer value={draft} onChange={setDraft} onSubmit={sendMessage} onKeyDown={handleDraftKeyDown} inputDisabled={!activeRoom || !!pendingMessage} sendDisabled={!activeRoom || !draft.trim() || busy || !!pendingMessage} running={stream.isRunning} cancelling={cancelling} onCancel={cancelStream} />
         </div>
       </div>
       <footer role="status" className="flex min-h-8 items-center gap-2 border-t border-line bg-white px-5 text-xs text-slate-500"><span className={`h-1.5 w-1.5 rounded-full ${health.status?.connected && !health.error ? 'bg-arc' : 'bg-slate-400'}`} />Ollama {health.status?.connected && !health.error ? '연결됨' : '연결 안 됨'}</footer>
     </main>
     <RoomWorkspacePanel roomId={activeRoomId} open={workspaceOpen} onClose={() => setWorkspaceOpen(false)} update={stream.workspaceUpdate} />
+    </div>
   </div>
 }
 

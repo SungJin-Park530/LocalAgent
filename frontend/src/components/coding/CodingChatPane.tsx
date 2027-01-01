@@ -150,7 +150,7 @@ export function CodingChatPane({ task, workspaceId, isRunning, stepsLog, livePro
   const planInMessages = pendingPlan && (messages.some(message => message.role === 'assistant' && messageText(message.content).trim() === pendingPlan) || finalResponse?.content.trim() === pendingPlan)
 
   return <section data-ui="coding-chat-pane" aria-label="코딩 대화" className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
-    <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-line bg-white px-3 sm:px-5">
+    <header data-ui="coding-chat-header" className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-white px-3 sm:px-5">
       <button data-ui="coding-sidebar-toggle-btn" type="button" title="작업 목록 열기" aria-label="작업 목록 열기" aria-expanded={sidebarOpen} onClick={onOpenSidebar} className="rounded-md p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><Menu size={19} /></button>
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-sm font-semibold text-slate-800">{task?.title || '코딩 워크스페이스'}</h1>

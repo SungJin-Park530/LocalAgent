@@ -84,7 +84,7 @@ export function RoomWorkspacePanel({ roomId, open, onClose, update }: { roomId: 
 
   if (!open) return null
   return <aside data-ui="room-workspace-panel" aria-label="방 작업공간" className="absolute inset-y-0 right-0 z-20 flex w-[min(90vw,360px)] flex-col border-l border-slate-200 bg-white shadow-lg lg:static lg:w-80 lg:shrink-0 lg:shadow-none">
-    <header data-ui="room-workspace-header" className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4"><h2 className="text-sm font-semibold">방 작업공간</h2><button type="button" title="패널 닫기" aria-label="패널 닫기" onClick={onClose} className="rounded p-2 text-slate-500 hover:bg-slate-100"><PanelRightClose size={18} /></button></header>
+    <header data-ui="room-workspace-header" className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4"><h2 className="text-sm font-semibold">방 작업공간</h2><button type="button" title="패널 닫기" aria-label="패널 닫기" onClick={onClose} className="rounded p-2 text-slate-500 hover:bg-slate-100"><PanelRightClose size={18} /></button></header>
     <div data-ui="room-workspace-tabs" role="tablist" className="flex border-b border-slate-200 px-3">{(['memory', 'document'] as const).map(kind => <button key={kind} role="tab" type="button" aria-selected={tab === kind} onClick={() => setTab(kind)} className={`flex-1 border-b-2 px-3 py-3 text-sm font-medium ${tab === kind ? 'border-cyan-700 text-cyan-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{kind === 'memory' ? '장기기억' : '문서'}{room?.drafts[kind] ? ' *' : ''}</button>)}</div>
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
       {!roomId ? <p className="text-sm text-slate-500">채팅을 선택하세요.</p> : !item ? <p className="text-sm text-slate-500">불러오는 중...</p> : <>

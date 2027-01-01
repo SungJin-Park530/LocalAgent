@@ -72,7 +72,7 @@ export function CodeDiffViewerPane({
 
   return (
     <section data-ui="coding-viewer-pane" className="flex h-full min-h-0 min-w-0 flex-col border-l border-slate-200 bg-white text-slate-800" aria-label="코드 및 Diff 뷰어">
-      <header className="flex min-h-14 items-center gap-3 border-b border-slate-200 px-4">
+      <header data-ui="coding-viewer-header" className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
         <FileCode2 className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold" title={filePath ?? undefined}>{fileName ?? '파일을 선택하세요'}</div>
