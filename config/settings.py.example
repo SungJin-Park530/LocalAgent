@@ -23,9 +23,6 @@ PROMPTS_DIR = os.path.join(BASE_DIR, "prompts")
 # 파일 검색 시 최대 파일 검사 한도
 MAX_SCAN_LIMIT = 50000
 
-# 24k 컨텍스트 기준 약 50% 수준에서 트리거
-CONTEXT_SUMMARY_THRESHOLD = 12000
-
 # CPU 전용 시맨틱 의도 라우터 설정
 ROUTER_EMBEDDING_MODEL = "jinaai/jina-embeddings-v3"
 ROUTER_DEVICE = "cpu"

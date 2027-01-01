@@ -2,6 +2,8 @@ import os
 import sqlite3
 import time
 import json
+import logging
+import math
 from pathlib import Path
 from typing import Annotated, Generator, Literal, Optional, TypedDict
 
@@ -14,6 +16,7 @@ from langchain_core.messages import (
     message_chunk_to_message,
 )
 from langchain_core.runnables import RunnableConfig
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from langchain_ollama import ChatOllama
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -26,7 +29,6 @@ from ollama import ResponseError
 # ---------------------------------------------------------
 from config.settings import (
     BASE_DIR,
-    CONTEXT_SUMMARY_THRESHOLD,
     DEFAULT_PROFILE,
     MODEL_PROFILES,
     PROMPTS_DIR,
@@ -37,6 +39,47 @@ from router_semantic import classify_intent
 from tools import CHAT_TOOLS, TOOL_REGISTRY
 
 THINKING_SOFT_CAP_CHARS = 4000
+logger = logging.getLogger("uvicorn.error")
+
+
+def input_token_budget(num_ctx: int, num_predict: int) -> int:
+    reserved_output = num_predict if num_predict > 0 else 3072
+    return max(0, min(int(num_ctx * 0.6), num_ctx - reserved_output - 1024))
+
+
+def estimate_input_tokens(messages: list, tools: list) -> int:
+    payload = {
+        "messages": [
+            {
+                **message.model_dump(include={"type", "content", "name", "tool_calls", "tool_call_id"}),
+                "thinking": message.additional_kwargs.get("reasoning_content"),
+            }
+            for message in messages
+        ],
+        "tools": [convert_to_openai_tool(tool) for tool in tools],
+    }
+    serialized = json.dumps(payload, ensure_ascii=False, default=str)
+    ascii_chars = sum(character.isascii() for character in serialized)
+    non_ascii_chars = len(serialized) - ascii_chars
+    return math.ceil(ascii_chars / 4 + non_ascii_chars * 1.25) + 32 * len(messages)
+
+
+def fit_input_messages(messages: list, tools: list, budget: int) -> list:
+    retained = list(messages)
+    latest_user = next((message for message in reversed(retained) if isinstance(message, HumanMessage)), None)
+    while estimate_input_tokens(retained, tools) > budget:
+        index = next(
+            (index for index, message in enumerate(retained)
+             if not isinstance(message, SystemMessage) and message is not latest_user),
+            None,
+        )
+        if index is None:
+            raise ValueError("채팅 입력이 모델 컨텍스트 예산을 초과합니다. 시스템 프롬프트, 도구 또는 현재 메시지를 줄여주세요.")
+        removed = retained.pop(index)
+        if isinstance(removed, AIMessage) and removed.tool_calls:
+            tool_ids = {call["id"] for call in removed.tool_calls}
+            retained = [message for message in retained if not (isinstance(message, ToolMessage) and message.tool_call_id in tool_ids)]
+    return retained
 
 # data 폴더 하위에 체크포인트 DB 격리
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -69,6 +112,8 @@ class AgentState(TypedDict):
     missing_tool: Optional[str]
     selected_tools: list[str]
     summary: str
+    context_budget: int
+    context_calibrations: dict[str, float]
 
 
 # ---------------------------------------------------------
@@ -149,6 +194,7 @@ def agent_node(
     )
 
     llm_runner = main_llm.bind_tools(target_tools) if target_tools else main_llm
+    budget = state.get("context_budget", input_token_budget(main_llm.num_ctx, main_llm.num_predict))
 
     full_messages = (
         [SystemMessage(content=system_prompt)] if system_prompt else []
@@ -157,13 +203,31 @@ def agent_node(
     def stream_response(messages: list, runner=None) -> AIMessage:
         response_chunk = None
         active_runner = runner or llm_runner
-        for chunk in active_runner.stream(messages):
-            response_chunk = (
-                chunk if response_chunk is None else response_chunk + chunk
-            )
+        started = time.monotonic()
+        try:
+            for chunk in active_runner.stream(messages):
+                response_chunk = (
+                    chunk if response_chunk is None else response_chunk + chunk
+                )
+        except Exception:
+            logger.exception("Ollama stream failed after %.3fs", time.monotonic() - started)
+            raise
+        metadata = getattr(response_chunk, "response_metadata", {}) or {}
+        logger.debug(
+            "Ollama stream completed done_reason=%s prompt_eval_count=%s eval_count=%s elapsed_seconds=%.3f",
+            metadata.get("done_reason"), metadata.get("prompt_eval_count"),
+            metadata.get("eval_count"), time.monotonic() - started,
+        )
+        if not metadata.get("done_reason"):
+            logger.warning("Ollama stream ended without a done_reason")
+        elif metadata.get("done_reason") == "length":
+            logger.warning("Ollama stream reached its length limit (num_ctx=%s num_predict=%s)", main_llm.num_ctx, main_llm.num_predict)
         if response_chunk is None:
             return AIMessage(content="")
-        return message_chunk_to_message(response_chunk)
+        response = message_chunk_to_message(response_chunk)
+        response.response_metadata["context_estimated_input_tokens"] = estimate_input_tokens(messages, target_tools if runner is None else [])
+        response.response_metadata["context_model"] = getattr(main_llm, "model", None)
+        return response
 
     try:
         response = stream_response(full_messages)
@@ -175,12 +239,14 @@ def agent_node(
         fallback_messages = full_messages + [
             SystemMessage(content="이번 응답에서는 도구를 호출하지 말고 텍스트로만 답하세요.")
         ]
+        fallback_messages = fit_input_messages(fallback_messages, [], budget)
         response = stream_response(fallback_messages, runner=main_llm)
 
     if not response.tool_calls and not response.content.strip():
         retry_messages = full_messages + [
-            HumanMessage(content="최종 답변만 간결하게 작성하세요.")
+            SystemMessage(content="최종 답변만 간결하게 작성하세요.")
         ]
+        retry_messages = fit_input_messages(retry_messages, target_tools, budget)
         response = stream_response(retry_messages)
 
     # ---------------------------------------------------------
@@ -206,8 +272,13 @@ def agent_node(
 def summarize_node(state: AgentState, summary_llm: ChatOllama) -> dict:
     """오래된 컨텍스트를 요약하고 메시지를 교체합니다."""
     existing_summary = state.get("summary", "")
-    recent_messages = state["messages"][-4:]
-    messages_to_summarize = state["messages"][:-4]
+    latest_user_index = next(
+        (index for index in range(len(state["messages"]) - 1, -1, -1)
+         if isinstance(state["messages"][index], HumanMessage)),
+        len(state["messages"]),
+    )
+    recent_messages = state["messages"][latest_user_index:]
+    messages_to_summarize = [message for message in state["messages"][:latest_user_index] if not isinstance(message, SystemMessage)]
 
     dialogue_lines = []
     for msg in messages_to_summarize:
@@ -223,53 +294,89 @@ def summarize_node(state: AgentState, summary_llm: ChatOllama) -> dict:
     summary_prompt = Path(PROMPTS_DIR, "context_summary.md").read_text(
         encoding="utf-8"
     ).strip()
-    prompt = [
-        HumanMessage(
-            content=(
-                f"{summary_prompt}\n\n"
-                f"기존 요약: {existing_summary if existing_summary else '없음'}\n\n"
-                f"[대화 내용]\n{dialogue_text}\n\n"
-            )
-        )
-    ]
+    summary_budget = input_token_budget(summary_llm.num_ctx, summary_llm.num_predict)
+    prefix = f"{summary_prompt}\n\n[대화 내용]\n"
+    summary_source = f"기존 요약: {existing_summary if existing_summary else '없음'}\n\n{dialogue_text}"
+    source_bytes = summary_source.encode("utf-8")
+    low, high = 0, len(source_bytes)
+    while low < high:
+        middle = (low + high + 1) // 2
+        candidate = source_bytes[-middle:].decode("utf-8", errors="ignore")
+        if estimate_input_tokens([HumanMessage(content=prefix + candidate)], []) <= summary_budget:
+            low = middle
+        else:
+            high = middle - 1
+    if low < len(source_bytes):
+        logger.warning("Context summary source truncated from %s to %s bytes", len(source_bytes), low)
+    prompt = [HumanMessage(content=prefix + (source_bytes[-low:].decode("utf-8", errors="ignore") if low else ""))]
+    if estimate_input_tokens(prompt, []) > summary_budget:
+        raise ValueError("요약 프롬프트가 모델 컨텍스트 예산을 초과합니다.")
     res = summary_llm.invoke(prompt, think=False)
     new_summary = res.content.strip()
 
     return {
         "summary": new_summary,
         "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)]
+        + [message for message in state["messages"][:latest_user_index] if isinstance(message, SystemMessage) and not str(message.content).startswith("이전 대화 요약: ")]
         + [SystemMessage(content=f"이전 대화 요약: {new_summary}")]
         + recent_messages,
     }
 
 
-def should_summarize(
-    state: AgentState,
-) -> Literal["summarize_node", "__end__"]:
+def prepare_context(state: AgentState, main_llm: ChatOllama, summary_llm: ChatOllama, active_tools: list, system_prompt: str) -> dict:
+    target_tools = _select_target_tools(state.get("route", "chat"), state.get("selected_tools", []), active_tools)
+    system_messages = [SystemMessage(content=system_prompt)] if system_prompt else []
+    budget = input_token_budget(main_llm.num_ctx, main_llm.num_predict)
     messages = state["messages"]
-    total_chars = sum(
-        len(str(getattr(message, "content", "")))
-        + len(str(getattr(message, "tool_calls", "")))
-        for message in messages
-    )
-    token_count = int(total_chars / 2.5)
-
-    print(
-        f"[컨텍스트 감시] 메시지 {len(messages)}개 | "
-        f"누적 {token_count} 토큰 | 임계치 {CONTEXT_SUMMARY_THRESHOLD} 토큰"
-    )
-    if token_count > CONTEXT_SUMMARY_THRESHOLD:
-        return "summarize_node"
-    return END
+    model_key = str(getattr(main_llm, "model", ""))
+    calibrations = dict(state.get("context_calibrations", {}))
+    calibration = max(1.0, calibrations.get(model_key, 1.0))
+    for message in messages:
+        metadata = getattr(message, "response_metadata", {}) or {}
+        measured = metadata.get("prompt_eval_count")
+        estimated = metadata.get("context_estimated_input_tokens")
+        if (metadata.get("context_model") == getattr(main_llm, "model", None)
+                and isinstance(measured, int) and isinstance(estimated, int) and estimated > 0):
+            calibration = max(calibration, measured / estimated * 1.15)
+    budget = int(budget / calibration)
+    calibrations[model_key] = calibration
+    budget_state = {"context_budget": budget, "context_calibrations": calibrations}
+    estimate = estimate_input_tokens(system_messages + messages, target_tools)
+    logger.debug("Ollama input estimated_tokens=%s budget=%s calibration=%.3f num_ctx=%s num_predict=%s", estimate, budget, calibration, main_llm.num_ctx, main_llm.num_predict)
+    if estimate <= budget:
+        return budget_state
+    result = {}
+    latest_user_index = next((index for index in range(len(messages) - 1, -1, -1) if isinstance(messages[index], HumanMessage)), 0)
+    if any(not isinstance(message, SystemMessage) for message in messages[:latest_user_index]):
+        try:
+            result = summarize_node(state, summary_llm)
+            messages = result["messages"][1:]
+            logger.debug("Context summarized before model invocation")
+        except Exception:
+            logger.exception("Context summarization failed; falling back to truncation")
+    try:
+        fitted = fit_input_messages(system_messages + messages, target_tools, budget)
+    except ValueError:
+        summary_messages = [message for message in messages if isinstance(message, SystemMessage) and str(message.content).startswith("이전 대화 요약: ")]
+        if not summary_messages:
+            raise
+        messages = [message for message in messages if message not in summary_messages]
+        result["summary"] = ""
+        logger.warning("Context summary exceeds input budget; discarding summary")
+        fitted = fit_input_messages(system_messages + messages, target_tools, budget)
+    fitted = fitted[len(system_messages):]
+    if len(fitted) < len(messages):
+        logger.warning("Context truncation removed %s messages", len(messages) - len(fitted))
+    return {**result, **budget_state, "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)] + fitted}
 
 
 def check_tool_or_summary(
     state: AgentState,
-) -> Literal["tools", "summarize_node", "__end__"]:
+) -> Literal["tools", "__end__"]:
     last_msg = state["messages"][-1]
     if hasattr(last_msg, "tool_calls") and last_msg.tool_calls:
         return "tools"
-    return should_summarize(state)
+    return END
 
 
 def with_node_logging(node_name: str, node_function):
@@ -306,7 +413,7 @@ def run_agent_engine(
     main_llm = ChatOllama(
         model=model_name,
         temperature=opts.get("temperature", 0.3),
-        num_predict=opts.get("num_predict", 8192),
+        num_predict=opts.get("num_predict", 8192) if opts.get("num_predict", 8192) > 0 else 3072,
         num_ctx=opts.get("num_ctx", 16384),
         reasoning=opts.get("reasoning", True),
         repeat_penalty=1.15,  # 무한 반복 루프 억제
@@ -316,6 +423,7 @@ def run_agent_engine(
         model=model_name,
         temperature=0.2,
         num_predict=400,
+        num_ctx=opts.get("num_ctx", 16384),
         reasoning=False,
     )
     
@@ -343,6 +451,13 @@ def run_agent_engine(
     builder.add_node("router", with_node_logging("router", router_node))
     builder.add_node(
         "preflight_node", with_node_logging("preflight_node", preflight_node)
+    )
+    builder.add_node(
+        "prepare_context",
+        with_node_logging(
+            "prepare_context",
+            lambda state: prepare_context(state, main_llm, summary_llm, active_tools, system_content.strip()),
+        ),
     )
     builder.add_node(
         "agent",
@@ -374,14 +489,6 @@ def run_agent_engine(
         return result
 
     builder.add_node("tools", logged_tools_node)
-    builder.add_node(
-        "summarize_node",
-        with_node_logging(
-            "summarize_node",
-            lambda state: summarize_node(state, summary_llm),
-        ),
-    )
-    
     # 1) 시작 진입점(Entrypoint) 연결 -> 에러 해결 핵심
     builder.add_edge(START, "router")
 
@@ -389,9 +496,10 @@ def run_agent_engine(
     builder.add_conditional_edges(
         "router",
         route_after_router,
-        {"preflight_node": "preflight_node", "agent": "agent"},
+        {"preflight_node": "preflight_node", "agent": "prepare_context"},
     )
     builder.add_edge("preflight_node", END)
+    builder.add_edge("prepare_context", "agent")
 
     # 3) 에이전트 완료 후 조건 분기 (도구 실행, 요약 노드, 종료)
     builder.add_conditional_edges(
@@ -399,16 +507,12 @@ def run_agent_engine(
         lambda state: check_tool_or_summary(state),
         {
             "tools": "tools",
-            "summarize_node": "summarize_node",
             END: END
         },
     )
     
     # 4) 도구 실행 후 다시 에이전트로 반환
-    builder.add_edge("tools", "agent")
-
-    # 5) 요약 완료 후 최종 종료
-    builder.add_edge("summarize_node", END)
+    builder.add_edge("tools", "prepare_context")
 
     # 4. 체크포인터 연결 (thread_id = 방 ID)
     # Streamlit 세션의 active_room_id 사용 (없을 시 room_default)
