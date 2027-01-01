@@ -1,9 +1,38 @@
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from backend.state_store import StateStore
+
+
+def test_room_workspace_isolated_versioned_and_deleted_with_room(tmp_path):
+    store = StateStore(tmp_path / "app_state.db")
+    store.save_chat({"rooms": {"one": {"messages": []}, "two": {"messages": []}}})
+    assert store.get_room_workspace("one")["memory"]["content"] == ""
+    store.write_room_workspace("one", "memory", "안녕", "user", expected_version=0)
+    store.write_room_workspace("one", "memory", " 세계", "agent", append=True)
+    store.write_room_workspace("one", "document", "문서", "user")
+    memory = store.get_room_workspace("one")["memory"]
+    assert (memory["content"], memory["updated_by"], memory["version"]) == ("안녕 세계", "agent", 2)
+    assert store.get_room_workspace("two")["memory"]["content"] == ""
+    with pytest.raises(ValueError, match="version conflict"):
+        store.write_room_workspace("one", "memory", "overwrite", "user", expected_version=1)
+    store.save_chat({"rooms": {"two": {"messages": []}}})
+    with store._connect() as connection:
+        assert connection.execute("SELECT count(*) FROM room_workspace").fetchone()[0] == 0
+    with pytest.raises(KeyError):
+        store.get_room_workspace("one")
+
+
+def test_workspace_concurrent_appends_do_not_lose_updates(tmp_path):
+    store = StateStore(tmp_path / "app_state.db")
+    store.save_chat({"rooms": {"room": {"messages": []}}})
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(lambda value: store.write_room_workspace("room", "memory", str(value) + ",", "agent", append=True), range(12)))
+    assert sorted(result["memory"]["version"] for result in results) == list(range(1, 13))
+    assert set(store.get_room_workspace("room")["memory"]["content"].strip(",").split(",")) == {str(value) for value in range(12)}
 
 
 def test_chat_roundtrip_and_unchanged_messages_are_not_rewritten(tmp_path):

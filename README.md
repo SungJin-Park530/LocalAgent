@@ -245,6 +245,7 @@ cd frontend
 npm run dev
 ```
 채팅 요청의 토큰 추정치와 Ollama 종료 사유, `prompt_eval_count`, `eval_count`, 소요 시간을 확인하려면 백엔드를 `uvicorn backend.main:app --reload --port 8000 --log-level debug`로 실행합니다. 입력 토큰은 모델 토크나이저가 아닌 추정치이며 이전 응답의 실측값으로 보정하므로, 모델별 토큰 수와 컨텍스트 초과를 완전히 보장하지는 않습니다. 출력 예약은 프로필의 `num_predict`를 기준으로 하며, 시스템 프롬프트와 현재 메시지 자체가 예산보다 크면 요청을 중단합니다.
+채팅의 방 작업공간은 장기기억과 문서를 독립적으로 저장하며, 에이전트와 사용자의 동시 수정은 버전 충돌로 감지합니다. 일반 채팅은 파일·웹·브라우저 등 범용 도구 대신 방 전용 기억·문서 편집 도구만 사용합니다. API는 `GET /api/chat/rooms/{room_id}/workspace` 및 `PUT /api/chat/rooms/{room_id}/workspace/{memory|document}`이며, 저장 본문에는 `content`와 조회한 `expected_version`을 전달합니다.
 실행 후 브라우저에서 `http://localhost:5173`으로 접속합니다.
 
 ---

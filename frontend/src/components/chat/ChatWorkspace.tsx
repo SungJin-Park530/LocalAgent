@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, LoaderCircle, Menu, MessageSquare, MoreVertical, Pencil, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, LoaderCircle, Menu, MessageSquare, MoreVertical, PanelRightOpen, Pencil, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
 import { chatApi } from '../../api/chat'
 import { messagesApi } from '../../api/messages'
 import { useChatStream } from '../../hooks/useChatStream'
@@ -14,6 +14,7 @@ import { MarkdownRenderer } from '../common/MarkdownRenderer'
 import { ScrollToBottomButton } from '../common/ScrollToBottomButton'
 import { ChatRoomSettingsModal } from './ChatRoomSettingsModal'
 import { MessageActionBar } from './MessageActionBar'
+import { RoomWorkspacePanel } from './RoomWorkspacePanel'
 import type { RoomSettingsDraft } from './ChatRoomSettingsModal'
 
 function errorText(reason: unknown): string {
@@ -57,10 +58,10 @@ function Message({ message, showApproval = false, approvalBusy = false, onApprov
         {message.content && (isUser ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <MarkdownRenderer content={message.content} />)}
         {message.blocks && <Blocks blocks={message.blocks} isUser={isUser} />}
         {message.tool_approval?.status === 'pending' && showApproval && <div data-ui="tool-approval-actions" className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
-          <span className="group relative"><button data-ui="tool-approve-btn" type="button" disabled={approvalBusy} onClick={() => onApproval?.('approve')} title="이 채팅방 설정에 해당 도구가 영구적으로 추가되며, 채팅방 설정에서 언제든 다시 변경할 수 있습니다." className="flex items-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-amber-400 disabled:opacity-50">{approvalBusy && <LoaderCircle size={14} className="animate-spin" />}예, 활성화하고 진행</button><span role="tooltip" className="pointer-events-none absolute bottom-full left-0 z-20 mb-2 hidden w-64 max-w-[70vw] rounded bg-slate-800 px-2 py-1.5 text-xs font-normal text-white shadow-lg group-hover:block group-focus-within:block">이 채팅방 설정에 해당 도구가 영구적으로 추가되며, 채팅방 설정에서 언제든 다시 변경할 수 있습니다.</span></span>
-          <button data-ui="tool-decline-btn" type="button" disabled={approvalBusy} onClick={() => onApproval?.('decline')} title="도구를 켜지 않고 작업을 취소합니다." className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">아니오</button>
+          <span className="text-xs text-slate-600">이전 범용 도구 요청은 더 이상 지원되지 않습니다.</span>
+          <button data-ui="tool-decline-btn" type="button" disabled={approvalBusy} onClick={() => onApproval?.('decline')} title="이전 요청 취소" className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">요청 취소</button>
         </div>}
-        {(message.tool_approval?.status === 'approved' || message.tool_approval?.status === 'declined') && <div data-ui="tool-approval-badge" className={`mt-3 flex items-start gap-1.5 border-t border-slate-200 pt-3 text-xs ${message.tool_approval.status === 'approved' ? 'text-emerald-700' : 'text-slate-500'}`}>{message.tool_approval.status === 'approved' ? <><Check size={14} className="shrink-0" /><span>{message.tool_approval.required_tool_labels.join(', ')} 도구가 채팅방에 영구 활성화되었습니다</span></> : <><X size={14} className="shrink-0" /><span>도구 활성화를 취소했습니다</span></>}</div>}
+        {(message.tool_approval?.status === 'approved' || message.tool_approval?.status === 'declined') && <div data-ui="tool-approval-badge" className={`mt-3 flex items-start gap-1.5 border-t border-slate-200 pt-3 text-xs ${message.tool_approval.status === 'approved' ? 'text-emerald-700' : 'text-slate-500'}`}>{message.tool_approval.status === 'approved' ? <><Check size={14} className="shrink-0" /><span>이전 도구 승인 기록: {message.tool_approval.required_tool_labels.join(', ')}</span></> : <><X size={14} className="shrink-0" /><span>도구 활성화를 취소했습니다</span></>}</div>}
       </div>
       {!isUser && <MessageActionBar messageId={message.id ?? ''} role="assistant" content={[message.content, ...(message.blocks ?? []).filter(block => block.type === 'text').map(block => 'content' in block ? block.content : '')].filter(Boolean).join('\n\n')} feedback={message.feedback ?? null} onFeedbackChange={onFeedback} disabled={approvalBusy || !message.id} />}
     </div>
@@ -78,6 +79,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useSidebarDrawer()
+  const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null)
   const [roomName, setRoomName] = useState('')
   const [roomMenu, setRoomMenu] = useState<{ roomId: string; top: number; left: number } | null>(null)
@@ -324,7 +326,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
 
   const liveMessage = pendingMessage?.roomId === activeRoomId ? pendingMessage : null
 
-  return <div className="flex h-full min-h-0 overflow-hidden bg-slate-50 text-slate-900">
+  return <div className="relative flex h-full min-h-0 overflow-hidden bg-slate-50 text-slate-900">
     {sidebarOpen && <button type="button" className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setSidebarOpen(false)} aria-label="사이드바 닫기" title="사이드바 닫기" />}
     <aside data-ui="side-chats-panel" className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`} aria-label="채팅 사이드바">
       <div data-ui="side-chats-header" className="flex h-16 items-center gap-2 border-b border-slate-200 px-4">
@@ -359,11 +361,11 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
     </div>, document.body)}
     {settings && (settings.mode === 'create' || rooms[settings.roomId]) && <ChatRoomSettingsModal mode={settings.mode} room={settings.mode === 'edit' ? rooms[settings.roomId] : undefined} availableModels={health.status?.models ?? []} onSave={saveSettings} onClose={() => setSettings(null)} />}
     <main data-ui="chat-main-pane" className="flex min-w-0 flex-1 flex-col">
-      <StickyHeader breadcrumb={activeRoom?.name ?? '채팅'} actions={<><button data-ui="chat-room-settings-btn" type="button" disabled={!activeRoomId || busy || !!pendingMessage} onClick={() => { if (activeRoomId) setSettings({ mode: 'edit', roomId: activeRoomId }) }} className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Settings2 size={15} />채팅방 설정</button><button data-ui="chat-sidebar-toggle-btn" type="button" onClick={() => setSidebarOpen(previous => !previous)} className="rounded p-2 text-slate-600 hover:bg-slate-100 lg:hidden" title="채팅 목록 열기" aria-label="채팅 목록 열기" aria-expanded={sidebarOpen}><Menu size={19} /></button></>} />
+      <StickyHeader breadcrumb={activeRoom?.name ?? '채팅'} actions={<><button data-ui="room-workspace-open-btn" type="button" onClick={() => setWorkspaceOpen(previous => !previous)} aria-label="작업공간 열기" title="작업공간" aria-expanded={workspaceOpen} className="rounded p-2 text-slate-600 hover:bg-slate-100"><PanelRightOpen size={18} /></button><button data-ui="chat-room-settings-btn" type="button" disabled={!activeRoomId || busy || !!pendingMessage} onClick={() => { if (activeRoomId) setSettings({ mode: 'edit', roomId: activeRoomId }) }} className="flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Settings2 size={15} />채팅방 설정</button><button data-ui="chat-sidebar-toggle-btn" type="button" onClick={() => setSidebarOpen(previous => !previous)} className="rounded p-2 text-slate-600 hover:bg-slate-100 lg:hidden" title="채팅 목록 열기" aria-label="채팅 목록 열기" aria-expanded={sidebarOpen}><Menu size={19} /></button></>} />
       {error && <div role="alert" className="flex items-start gap-3 border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><span className="min-w-0 flex-1 break-words">{error}</span><button type="button" onClick={() => setError(null)} title="오류 닫기" aria-label="오류 닫기" className="rounded p-1 hover:bg-red-100"><X size={15} /></button></div>}
       <div ref={messagesContainer} data-ui="chat-message-stream" onScroll={event => { const container = event.currentTarget; followMessages.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 24 }} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         <div ref={messagesContent} className="mx-auto flex min-h-full max-w-4xl flex-col gap-5">
-          {activeRoom && activeRoom.messages.length === 0 && !liveMessage && <div data-ui="chat-empty-placeholder" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><h2 className="text-sm font-semibold text-slate-700">대화를 시작해보세요</h2><p className="max-w-md text-sm">질문하거나 방 메뉴에서 필요한 도구를 켜서 파일, 웹, 브라우저 작업을 요청할 수 있습니다.</p></div>}
+          {activeRoom && activeRoom.messages.length === 0 && !liveMessage && <div data-ui="chat-empty-placeholder" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-slate-500"><ArcReactor className="h-10 w-10 text-slate-300" /><h2 className="text-sm font-semibold text-slate-700">대화를 시작해보세요</h2></div>}
           {activeRoom?.messages.map((message, index) => <Message key={'role' in message ? message.id ?? index : index} message={message} showApproval={index === activeRoom.messages.length - 1 && !stream.isRunning && !liveMessage} approvalBusy={busy || stream.isRunning} onApproval={action => decideApproval(index, action)} onFeedback={'role' in message && message.id ? next => updateFeedback(message.id!, next) : undefined} />)}
           {liveMessage && <>{liveMessage.content !== null && <Message message={{ role: 'user', content: liveMessage.content }} />}{liveMessage.content === null && stream.blocks.length === 0 && <div data-ui="tool-approval-loading" role="status" className="ml-9 flex items-center gap-2 text-sm text-slate-500"><LoaderCircle size={16} className="animate-spin" />도구를 활성화하고 요청을 처리하는 중</div>}<Message message={{ role: 'assistant', blocks: stream.blocks }} approvalBusy /></>}
           {!loading && !activeRoom && <p className="text-center text-sm text-slate-500">채팅을 선택하거나 새 채팅을 만드세요.</p>}
@@ -382,6 +384,7 @@ export function ChatWorkspace({ health }: { health: ReturnType<typeof useOllamaH
       </div>
       <footer role="status" className="flex min-h-8 items-center gap-2 border-t border-line bg-white px-5 text-xs text-slate-500"><span className={`h-1.5 w-1.5 rounded-full ${health.status?.connected && !health.error ? 'bg-arc' : 'bg-slate-400'}`} />Ollama {health.status?.connected && !health.error ? '연결됨' : '연결 안 됨'}</footer>
     </main>
+    <RoomWorkspacePanel roomId={activeRoomId} open={workspaceOpen} onClose={() => setWorkspaceOpen(false)} update={stream.workspaceUpdate} />
   </div>
 }
 

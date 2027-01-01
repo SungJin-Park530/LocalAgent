@@ -168,6 +168,9 @@ def test_graph_prepares_context_before_subsequent_requests(monkeypatch, tmp_path
 
 def test_graph_rechecks_context_after_large_tool_result(monkeypatch, tmp_path):
     calls = []
+    from backend.state_store import StateStore
+    store = StateStore(tmp_path / "app_state.db")
+    store.save_chat({"rooms": {"test": {"messages": []}}})
 
     @tool
     def large_result() -> str:
@@ -196,8 +199,10 @@ def test_graph_rechecks_context_after_large_tool_result(monkeypatch, tmp_path):
     monkeypatch.setattr("engine.CHECKPOINT_DB_PATH", str(tmp_path / "checkpoints.db"))
     monkeypatch.setattr("engine.classify_intent", lambda message: ("chat", 1.0))
     monkeypatch.setattr("engine.assemble_system_prompt", lambda *args, **kwargs: "system")
-    monkeypatch.setattr("engine.CHAT_TOOLS", [large_result])
-    monkeypatch.setattr("engine.TOOL_REGISTRY", {"large_result": large_result})
-    list(run_agent_engine("질문", None, [], "test", {"room_id": "test"}))
+    monkeypatch.setattr("engine.room_manager.ROOM_STATE_PATH", str(store.db_path))
+    monkeypatch.setattr("engine.workspace_tools", lambda *args: [large_result])
+    monkeypatch.setattr("engine._select_target_tools", lambda route, selected, active: active)
+    list(run_agent_engine("질문", None, [], "test", {"room_id": "test"}, workspace_room_id="test"))
     assert len(calls) == 2
-    assert [message.content for message in calls[-1]] == ["system", "질문"]
+    assert len(calls[-1]) == 2
+    assert calls[-1][-1].content == "질문"

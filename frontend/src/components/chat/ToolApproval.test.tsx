@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { useOllamaHealth } from '../../hooks/useOllamaHealth'
 import { ChatWorkspace } from './ChatWorkspace'
@@ -38,25 +38,15 @@ function setup(hasLaterMessage = false) {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-it('approves and streams the response without duplicating the user message', async () => {
-  const { room, controller, fetchMock } = setup()
-  fireEvent.click(await screen.findByRole('button', { name: '예, 활성화하고 진행' }))
-  await screen.findByText('도구를 활성화하고 요청을 처리하는 중')
-  expect(screen.getAllByText('검색 요청')).toHaveLength(1)
-  expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/stream'))).toBe(false)
-  room.messages.push({ role: 'assistant', content: '검색 결과', tool_approval: undefined as never })
-  act(() => {
-    controller.enqueue(new TextEncoder().encode('data: {"type":"text","payload":{"content":"검색 결과"}}\n\ndata: {"type":"done","payload":{}}\n\n'))
-    controller.close()
-  })
-  await screen.findByText('웹·쇼핑 검색 도구가 채팅방에 영구 활성화되었습니다')
-  await waitFor(() => expect(screen.getAllByText('검색 결과')).toHaveLength(1))
-  expect(screen.getAllByText('검색 요청')).toHaveLength(1)
+it('does not offer activation of legacy general tools', async () => {
+  setup()
+  await screen.findByText('이전 범용 도구 요청은 더 이상 지원되지 않습니다.')
+  expect(screen.queryByRole('button', { name: '예, 활성화하고 진행' })).toBeNull()
 })
 
 it('declines without enabling tools or running the agent', async () => {
   const { room, fetchMock } = setup()
-  fireEvent.click(await screen.findByRole('button', { name: '아니오' }))
+  fireEvent.click(await screen.findByRole('button', { name: '요청 취소' }))
   await screen.findByText('도구 활성화를 취소했습니다')
   expect(room.selected_tools).toEqual([])
   expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/stream'))).toBe(false)
@@ -67,5 +57,5 @@ it('does not show actions on a pending message followed by another message', asy
   setup(true)
   await screen.findByText('나중 요청')
   expect(screen.queryByRole('button', { name: '예, 활성화하고 진행' })).toBeNull()
-  expect(screen.queryByRole('button', { name: '아니오' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '요청 취소' })).toBeNull()
 })

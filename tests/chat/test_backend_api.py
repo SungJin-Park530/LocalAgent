@@ -7,6 +7,34 @@ from backend.state_store import StateStore
 import coding_manager
 
 
+def test_workspace_api_is_room_scoped_and_rejects_stale_saves(client):
+    first = client.post("/api/chat/rooms", json={"name": "first"}).json()["room_id"]
+    second = client.post("/api/chat/rooms", json={"name": "second"}).json()["room_id"]
+    path = f"/api/chat/rooms/{first}/workspace"
+    assert client.get(path).json()["memory"]["version"] == 0
+    response = client.put(path + "/memory", json={"content": "기억", "expected_version": 0})
+    assert response.status_code == 200
+    assert response.json()["memory"]["updated_by"] == "user"
+    assert client.put(path + "/memory", json={"content": "오래된 내용", "expected_version": 0}).status_code == 409
+    assert client.get(path).json()["memory"]["content"] == "기억"
+    assert client.get(f"/api/chat/rooms/{second}/workspace").json()["memory"]["content"] == ""
+    assert client.get("/api/chat/rooms/missing/workspace").status_code == 404
+    assert client.put(path + "/unknown", json={"content": "", "expected_version": 0}).status_code == 422
+
+
+def test_workspace_update_signal_is_streamed_and_persisted(client, monkeypatch, parse_events):
+    room_id = client.post("/api/chat/rooms", json={"name": "signals"}).json()["room_id"]
+    monkeypatch.setattr(chat, "run_agent_engine", lambda **kwargs: iter([
+        {"type": "workspace_updated", "memory_updated": True, "document_updated": False},
+        {"type": "text", "content": "done"},
+    ]))
+    response = client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "hello"})
+    assert [event["type"] for event in parse_events(response)] == ["workspace_updated", "text", "done"]
+    message = client.get(f"/api/chat/rooms/{room_id}").json()["messages"][-1]
+    assert message["memory_updated"] is True
+    assert message["document_updated"] is False
+
+
 def test_message_feedback_persists_and_toggles(client, monkeypatch):
     room_id = client.post("/api/chat/rooms", json={"name": "Feedback"}).json()["room_id"]
     monkeypatch.setattr(chat, "run_agent_engine", lambda **kwargs: iter([{"type": "text", "content": "Hello"}]))
@@ -50,7 +78,7 @@ def test_chat_crud_and_stream(client, monkeypatch, parse_events):
     assert client.delete(f"/api/chat/rooms/{room_id}").status_code == 200
 
 
-def test_tool_approval_persists_and_reruns_original_prompt(client, monkeypatch, parse_events):
+def test_legacy_tool_approval_is_rejected(client, monkeypatch, parse_events):
     calls = []
 
     def fake_agent(**kwargs):
@@ -69,16 +97,11 @@ def test_tool_approval_persists_and_reruns_original_prompt(client, monkeypatch, 
     room = client.get(prefix).json()
     assert room["messages"][1]["tool_approval"] == {"status": "pending", "required_tools": ["web"], "required_tool_labels": ["웹·쇼핑 검색"], "original_prompt": "원문 요청"}
     response = client.post(f"{prefix}/messages/1/tool-approval", json={"action": "approve"})
-    assert response.status_code == 200
-    assert [event["type"] for event in parse_events(response)] == ["text", "done"]
+    assert response.status_code == 409
     room = client.get(prefix).json()
-    assert room["selected_tools"] == ["files", "web"]
-    assert room["messages"][1]["tool_approval"]["status"] == "approved"
-    assert [message["role"] for message in room["messages"]] == ["user", "assistant", "assistant"]
-    assert room["messages"][-1]["blocks"] == [{"type": "text", "content": "검색 결과"}]
-    assert calls[-1]["user_message"] == "원문 요청"
-    assert calls[-1]["selected_tools"] == ["files", "web"]
-    assert client.post(f"{prefix}/messages/1/tool-approval", json={"action": "approve"}).status_code == 409
+    assert room["selected_tools"] == ["files"]
+    assert room["messages"][1]["tool_approval"]["status"] == "pending"
+    assert len(calls) == 1
 
 
 def test_tool_approval_decline_and_expiration(client, monkeypatch):

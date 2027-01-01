@@ -45,6 +45,11 @@ class ToolApprovalInput(BaseModel):
     action: Literal["approve", "decline"]
 
 
+class WorkspaceUpdate(BaseModel):
+    content: str
+    expected_version: int = Field(ge=0)
+
+
 def _room(state: dict, room_id: str) -> dict:
     room = state["rooms"].get(room_id)
     if room is None:
@@ -87,6 +92,24 @@ def get_room(room_id: str):
     with room_state_lock:
         state = StateStore(room_manager.ROOM_STATE_PATH).add_message_info(room_manager.load_room_state(), "chat")
         return _room(state, room_id)
+
+
+@router.get("/rooms/{room_id}/workspace")
+def get_workspace(room_id: str):
+    try:
+        return StateStore(room_manager.ROOM_STATE_PATH).get_room_workspace(room_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+
+@router.put("/rooms/{room_id}/workspace/{kind}")
+def update_workspace(room_id: str, kind: Literal["memory", "document"], data: WorkspaceUpdate):
+    try:
+        return StateStore(room_manager.ROOM_STATE_PATH).write_room_workspace(room_id, kind, data.content, "user", expected_version=data.expected_version)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Room not found")
+    except ValueError:
+        raise HTTPException(status_code=409, detail="Workspace version conflict")
 
 
 @router.post("/rooms", status_code=201)
@@ -171,6 +194,8 @@ class ChatStream:
         self.blocks = []
         self.pending_tools = []
         self.tool_approval = None
+        self.memory_updated = False
+        self.document_updated = False
         self.generator = None
         self.closed = False
         self.lock = Lock()
@@ -213,6 +238,9 @@ class ChatStream:
             if (isinstance(required, list) and required and all(isinstance(tool, str) and tool in room_manager.TOOL_GROUP_SCHEMAS for tool in required)
                     and isinstance(labels, list) and len(labels) == len(required) and all(isinstance(label, str) for label in labels)):
                 self.tool_approval = {"status": "pending", "required_tools": required, "required_tool_labels": labels, "original_prompt": self.message}
+        elif event_type == "workspace_updated":
+            self.memory_updated = self.memory_updated or bool(event.get("memory_updated"))
+            self.document_updated = self.document_updated or bool(event.get("document_updated"))
 
     def _finish(self):
         if self.closed:
@@ -227,6 +255,9 @@ class ChatStream:
                     state = room_manager.load_room_state()
                     room = _room(state, self.room_id)
                     response = {"role": "assistant", "blocks": self.blocks}
+                    if self.memory_updated or self.document_updated:
+                        response["memory_updated"] = self.memory_updated
+                        response["document_updated"] = self.document_updated
                     if self.tool_approval and not self.cancel_event.is_set():
                         response["tool_approval"] = self.tool_approval
                     room["messages"][self.message_index] = response
@@ -256,6 +287,7 @@ class ChatStream:
                         selected_custom_prompt=self.room.get("custom_prompt"),
                         profile_key=self.profile_key,
                         room_context=self.room["context"],
+                        workspace_room_id=self.room_id,
                     )
                 try:
                     event = next(self.generator)
@@ -332,27 +364,7 @@ def decide_tool_approval(room_id: str, message_index: int, data: ToolApprovalInp
             approval["status"] = "declined"
             _save(state)
             return room
-        required = approval.get("required_tools")
-        prompt = approval.get("original_prompt")
-        if not isinstance(required, list) or not required or not all(isinstance(tool, str) and tool in room_manager.TOOL_GROUP_SCHEMAS for tool in required) or not isinstance(prompt, str) or not prompt.strip():
-            raise HTTPException(status_code=422, detail="Invalid approval metadata")
-        try:
-            cancel_event = cancellation_registry.register(key)
-        except ValueError:
-            raise HTTPException(status_code=409, detail="Room is generating")
-        try:
-            approval["status"] = "approved"
-            room["selected_tools"] = list(dict.fromkeys([*room["selected_tools"], *required]))
-            room["tools"] = room_manager.get_tool_schemas_for_prompt_tools(room["selected_tools"])
-            room["context"]["room_id"] = room.get("thread_id") or room_id
-            room["messages"].append({"role": "assistant", "blocks": []})
-            _save(state)
-            response = ChatStreamingResponse(ChatStream(room_id, room, len(room["messages"]) - 1, prompt, room["model"], cancel_event))
-        except BaseException:
-            cancellation_registry.release(key, cancel_event)
-            raise
-    yield_comfy_vram()
-    return response
+        raise HTTPException(status_code=409, detail="General chat tools are no longer available")
 
 
 @router.post("/rooms/{room_id}/cancel")

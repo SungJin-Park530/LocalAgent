@@ -114,43 +114,11 @@ def test_router_records_missing_selected_group(monkeypatch):
     }
 
 
-def test_selected_route_binds_group_tools_and_all_chat_utilities():
-    active_tools = list(engine.TOOL_REGISTRY.values())
-    selected_names = {
-        schema["function"]["name"]
-        for schema in engine.TOOL_GROUP_SCHEMAS["browser"]
-    }
-
-    target_names = {
-        tool.name
-        for tool in engine._select_target_tools("browser", ["browser"], active_tools)
-    }
-
-    assert selected_names <= target_names
-    assert {tool.name for tool in engine.CHAT_TOOLS} <= target_names
-    assert not any(
-        schema["function"]["name"] in target_names
-        for schema in engine.TOOL_GROUP_SCHEMAS["files"]
-    )
-
-
-def test_unavailable_group_route_binds_only_chat_utilities():
-    active_tools = list(engine.TOOL_REGISTRY.values())
-
-    target_names = {
-        tool.name
-        for tool in engine._select_target_tools("browser", ["files"], active_tools)
-    }
-
-    assert target_names == {tool.name for tool in engine.CHAT_TOOLS}
-
-
-def test_time_route_binds_only_chat_utilities():
-    active_tools = list(engine.TOOL_REGISTRY.values())
-
-    target_names = {
-        tool.name
-        for tool in engine._select_target_tools("time", ["files"], active_tools)
-    }
-
-    assert target_names == {tool.name for tool in engine.CHAT_TOOLS}
+def test_chat_routes_never_bind_generic_tools():
+    dedicated = engine.workspace_tools("room", {})
+    generic = list(engine.TOOL_REGISTRY.values())
+    expected = {"update_memory", "append_memory", "update_document", "append_document"}
+    for route in ("browser", "files", "web", "time", "chat"):
+        names = {item.name for item in engine._select_target_tools(route, ["browser", "files", "web"], generic + dedicated)}
+        assert names == expected
+    assert engine._select_target_tools("chat", [], []) == []

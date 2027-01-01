@@ -13,12 +13,6 @@ export interface RoomSettingsDraft {
   selected_tools: ToolGroup[]
 }
 
-const tools: { value: ToolGroup; label: string; description: string }[] = [
-  { value: 'browser', label: 'Browser', description: '브라우저에서 웹 페이지를 탐색합니다.' },
-  { value: 'files', label: 'Files', description: '파일을 읽고 작업합니다.' },
-  { value: 'web', label: 'Web', description: '웹에서 정보를 검색합니다.' },
-]
-
 interface Props {
   mode: 'create' | 'edit'
   room?: ChatRoom
@@ -91,7 +85,6 @@ export function ChatRoomSettingsModal({ mode, room, availableModels, onSave, onC
           <label className="block text-sm font-medium text-slate-700">사용 모델<select data-ui="room-setting-model-select" value={draft.model} onChange={event => setDraft(previous => ({ ...previous, model: event.target.value }))} className={fieldClass} disabled={saving || !options}>{!draft.model && <option value="">모델 불러오는 중</option>}{models.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}</select></label>
           <label className="block text-sm font-medium text-slate-700">페르소나<select data-ui="room-setting-persona-select" value={draft.persona ?? ''} onChange={event => setDraft(previous => ({ ...previous, persona: event.target.value || null }))} className={fieldClass} disabled={saving || !options}><option value="">없음</option>{draft.persona && !options?.personas.some(persona => persona.key === draft.persona) && <option value={draft.persona}>{draft.persona}</option>}{options?.personas.map(persona => <option key={persona.key} value={persona.key}>{persona.display}</option>)}</select></label>
           <label className="block text-sm font-medium text-slate-700">커스텀 프롬프트<select data-ui="room-setting-custom-prompt-select" value={draft.custom_prompt ?? ''} onChange={event => setDraft(previous => ({ ...previous, custom_prompt: event.target.value || null }))} className={fieldClass} disabled={saving || !options}><option value="">없음</option>{draft.custom_prompt && !options?.custom_prompts.includes(draft.custom_prompt) && <option value={draft.custom_prompt}>{draft.custom_prompt}</option>}{options?.custom_prompts.map(prompt => <option key={prompt} value={prompt}>{prompt}</option>)}</select></label>
-          <fieldset data-ui="room-setting-tools-list" disabled={saving}><legend className="mb-2 text-sm font-medium text-slate-700">적용 도구</legend><div className="space-y-2">{tools.map(tool => <label key={tool.value} className="flex cursor-pointer items-center gap-3 rounded-md border border-slate-200 px-3 py-2.5 hover:bg-slate-50"><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-700">{tool.label}</span><span className="block text-xs text-slate-500">{tool.description}</span></span><input type="checkbox" checked={draft.selected_tools.includes(tool.value)} onChange={event => setDraft(previous => ({ ...previous, selected_tools: event.target.checked ? [...previous.selected_tools, tool.value] : previous.selected_tools.filter(item => item !== tool.value) }))} className="h-4 w-4 shrink-0 accent-cyan-700" /></label>)}</div></fieldset>
         </div>
         <footer className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3"><button type="button" disabled={saving} onClick={onClose} className="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">취소</button><button data-ui="room-setting-confirm-btn" type="submit" disabled={saving || !options || !draft.model} className="rounded-md bg-stark px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-amber-500 disabled:opacity-50">{saving ? '저장 중...' : mode === 'create' ? '생성하기' : '저장하기'}</button></footer>
       </form>

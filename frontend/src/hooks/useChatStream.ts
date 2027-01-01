@@ -11,6 +11,7 @@ export interface ChatRunRequest {
 export function useChatStream() {
   const stream = usePostStream()
   const [blocks, setBlocks] = useState<ChatBlock[]>([])
+  const [workspaceUpdate, setWorkspaceUpdate] = useState<{ roomId: string; sequence: number } | null>(null)
 
   async function run(roomId: string, request: ChatRunRequest): Promise<void> {
     return runStream(roomId, `/api/chat/rooms/${encodeURIComponent(roomId)}/stream`, request)
@@ -36,6 +37,8 @@ export function useChatStream() {
         })
       } else if (event.type === 'tool_start') {
         setBlocks(previous => [...previous, { type: 'tool', name: String(payload.name), args: (payload.args ?? {}) as Record<string, JsonValue>, result: '' }])
+      } else if (event.type === 'workspace_updated') {
+        setWorkspaceUpdate(previous => ({ roomId, sequence: (previous?.sequence ?? 0) + 1 }))
       } else if (event.type === 'tool_end') {
         setBlocks(previous => {
           let index = previous.length - 1
@@ -52,5 +55,5 @@ export function useChatStream() {
     }, ['done'])
   }
 
-  return { run, approve, cancel: stream.cancel, isRunning: stream.isRunning, status: stream.status, error: stream.error, blocks }
+  return { run, approve, cancel: stream.cancel, isRunning: stream.isRunning, status: stream.status, error: stream.error, blocks, workspaceUpdate }
 }
