@@ -100,10 +100,8 @@ def test_chat_routes_never_bind_generic_tools():
     from tools import TOOL_REGISTRY
     dedicated = engine.workspace_tools("room", {})
     generic = list(TOOL_REGISTRY.values())
-    expected = {"update_memory", "append_memory", "update_document", "append_document"}
     for route in ("browser", "files", "web", "time", "chat"):
         names = {item.name for item in engine._select_target_tools(route, ["browser", "files", "web"], generic + dedicated)}
         assert names == set()
-    for route in expected:
-        assert {item.name for item in engine._select_target_tools(route, [], generic + dedicated)} == {route}
+    assert {item.name for item in engine._select_target_tools("document", [], generic + dedicated)} == {"update_document", "append_document"}
     assert engine._select_target_tools("chat", [], []) == []

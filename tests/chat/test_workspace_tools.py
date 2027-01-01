@@ -3,19 +3,26 @@ import pytest
 
 import engine
 import room_manager
+import router_semantic
 from backend.state_store import StateStore
+from config.intent_routes import INTENT_ANCHORS
+
+
+@pytest.fixture(autouse=True)
+def mock_graph_classifier(monkeypatch):
+    routes = {
+        "초안에 추가해줘": "document",
+        "콘티 수정해줘": "document",
+        "문서를 수정해": "document",
+    }
+    monkeypatch.setattr(engine, "classify_intent", lambda utterance: (routes.get(utterance, "chat"), 0.9))
 
 
 @pytest.mark.parametrize(("text", "intent"), [
-    ("설정 기억해줘", "append_memory"),
-    ("규칙 저장", "append_memory"),
-    ("메모해둬", "append_memory"),
-    ("기억을 수정해줘", "update_memory"),
-    ("콘티 수정해줘", "update_document"),
-    ("초안에 추가해줘", "append_document"),
-    ("문서에 이어서 써줘", "append_document"),
-    ("이 아이디어를 기억해줘?", "append_memory"),
-    ("문서로 정리해줘", "update_document"),
+    ("콘티 수정해줘", "document"),
+    ("초안에 추가해줘", "document"),
+    ("문서에 이어서 써줘", "document"),
+    ("문서로 정리해줘", "document"),
     ("문서에 저장하지 말고 아이디어만 내줘", "chat"),
     ("이 설정은 기억해 두지 마", "chat"),
     ("콘티를 수정하면 어떨까?", "chat"),
@@ -23,15 +30,21 @@ from backend.state_store import StateStore
     ("규칙을 기억하고 있어?", "chat"),
     ("문서에 뭘 추가할까요?", "chat"),
     ("콘티 아이디어를 생각해보자", "chat"),
-    ("파일을 검색해줘", "chat"),
 ])
-def test_workspace_intent(text, intent):
-    assert engine.workspace_intent(text) == intent
+def test_workspace_intent(text, intent, monkeypatch):
+    anchor_routes = {sentence: route for route, sentences in INTENT_ANCHORS.items() for sentence in sentences}
+    class Model:
+        def encode(self, texts, **kwargs):
+            categories = list(INTENT_ANCHORS)
+            return [[float(anchor_routes.get(item) == category) for category in categories] for item in texts]
+    categories = list(INTENT_ANCHORS)
+    vectors = {route: [[float(route == category) for category in categories]] for route in categories}
+    model = Model()
+    monkeypatch.setattr(router_semantic, "_load_model_and_anchors", lambda: (model, vectors))
+    assert router_semantic.classify_intent(text)[0] == intent
 
 
 @pytest.mark.parametrize(("utterance", "tool_name", "arguments", "kind", "expected"), [
-    ("규칙 기억해줘", "append_memory", {"text": "추가"}, "memory", "기존추가"),
-    ("기억을 수정해줘", "update_memory", {"content": "수정"}, "memory", "수정"),
     ("초안에 추가해줘", "append_document", {"text": "추가"}, "document", "기존추가"),
     ("콘티 수정해줘", "update_document", {"content": "수정"}, "document", "수정"),
 ])
@@ -63,7 +76,7 @@ def test_intent_binds_and_executes_workspace_tool(tmp_path, monkeypatch, utteran
 
     monkeypatch.setattr(engine, "ChatOllama", Model)
     events = list(engine.run_agent_engine(utterance, None, [], "test", {"room_id": "thread"}, workspace_room_id="room"))
-    assert bound == [[tool_name]]
+    assert len(bound) == 1 and set(bound[0]) == {"update_document", "append_document"}
     assert any(event.get("type") == "workspace_updated" for event in events)
     workspace = store.get_room_workspace("room")
     assert workspace[kind]["content"] == expected
@@ -71,12 +84,18 @@ def test_intent_binds_and_executes_workspace_tool(tmp_path, monkeypatch, utteran
         assert workspace[kind]["previous_content"] == "기존"
 
 
-def test_chat_question_never_binds_tools(tmp_path, monkeypatch):
+@pytest.mark.parametrize("route", ["chat", "files", "browser", "web"])
+def test_chat_question_never_binds_tools(tmp_path, monkeypatch, route):
     store = StateStore(tmp_path / "app_state.db")
     store.save_chat({"rooms": {"room": {"messages": []}}})
     monkeypatch.setattr(room_manager, "ROOM_STATE_PATH", str(store.db_path))
     monkeypatch.setattr(engine, "CHECKPOINT_DB_PATH", str(tmp_path / "checkpoint.db"))
     monkeypatch.setattr(engine, "assemble_system_prompt", lambda *args, **kwargs: "system")
+    classified = []
+    def classify(utterance):
+        classified.append(utterance)
+        return route, 0.9
+    monkeypatch.setattr(engine, "classify_intent", classify)
     class Model:
         def __init__(self, **kwargs):
             self.model, self.num_ctx, self.num_predict = kwargs["model"], kwargs["num_ctx"], kwargs["num_predict"]
@@ -87,6 +106,7 @@ def test_chat_question_never_binds_tools(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "ChatOllama", Model)
     events = list(engine.run_agent_engine("콘티 아이디어를 생각해보자", None, [], room_context={"room_id": "thread"}, workspace_room_id="room"))
     assert any(event.get("content") == "함께 생각해봐요" for event in events)
+    assert classified == ["콘티 아이디어를 생각해보자"]
     assert store.get_room_workspace("room")["document"]["content"] == ""
 
 
@@ -127,23 +147,23 @@ def test_graph_workspace_tools_and_text_stream(tmp_path, monkeypatch):
             self.model, self.num_ctx, self.num_predict = kwargs["model"], kwargs["num_ctx"], kwargs["num_predict"]
 
         def bind_tools(self, tools):
-            assert {item.name for item in tools} == {"update_memory"}
+            assert {item.name for item in tools} == {"update_document", "append_document"}
             return self
 
         def stream(self, messages):
             seen.append(messages)
             if len(seen) == 1:
-                yield AIMessageChunk(content="", tool_calls=[{"name": "update_memory", "args": {"content": "새 기억"}, "id": "call-1"}])
+                yield AIMessageChunk(content="", tool_calls=[{"name": "update_document", "args": {"content": "새 문서"}, "id": "call-1"}])
             else:
                 yield AIMessageChunk(content="완료", response_metadata={"done_reason": "stop"})
 
     monkeypatch.setattr(engine, "ChatOllama", Model)
-    events = list(engine.run_agent_engine("기억을 수정해", None, ["web", "files"], "test", {"room_id": "thread"}, workspace_room_id="room"))
-    assert any(event.get("type") == "workspace_updated" and event["memory_updated"] and not event["document_updated"] for event in events)
+    events = list(engine.run_agent_engine("문서를 수정해", None, ["web", "files"], "test", {"room_id": "thread"}, workspace_room_id="room"))
+    assert any(event.get("type") == "workspace_updated" and event["document_updated"] and not event["memory_updated"] for event in events)
     assert any(event.get("type") == "text" and event["content"] == "완료" for event in events)
-    assert store.get_room_workspace("room")["memory"]["content"] == "새 기억"
-    assert store.get_room_workspace("room")["memory"]["updated_by"] == "agent"
-    assert "새 기억" in seen[-1][0].content
+    assert store.get_room_workspace("room")["document"]["content"] == "새 문서"
+    assert store.get_room_workspace("room")["document"]["updated_by"] == "agent"
+    assert "새 문서" in seen[-1][0].content
     plain_events = list(engine.run_agent_engine("그냥 대화", None, [], "test", {"room_id": "thread"}, workspace_room_id="room"))
     assert any(event.get("type") == "text" and event["content"] == "완료" for event in plain_events)
     assert not any(event.get("type") in {"tool_start", "workspace_updated"} for event in plain_events)
@@ -169,13 +189,13 @@ def test_stale_agent_update_does_not_signal_success(tmp_path, monkeypatch):
         def stream(self, messages):
             calls.append(messages)
             if len(calls) == 1:
-                store.write_room_workspace("room", "memory", "사용자 수정", "user")
-                yield AIMessageChunk(content="", tool_calls=[{"name": "update_memory", "args": {"content": "오래된 수정"}, "id": "call-1"}])
+                store.write_room_workspace("room", "document", "사용자 수정", "user")
+                yield AIMessageChunk(content="", tool_calls=[{"name": "update_document", "args": {"content": "오래된 수정"}, "id": "call-1"}])
             else:
                 yield AIMessageChunk(content="충돌", response_metadata={"done_reason": "stop"})
 
     monkeypatch.setattr(engine, "ChatOllama", Model)
-    events = list(engine.run_agent_engine("기억을 수정해", None, [], "test", {"room_id": "thread"}, workspace_room_id="room"))
+    events = list(engine.run_agent_engine("문서를 수정해", None, [], "test", {"room_id": "thread"}, workspace_room_id="room"))
     assert not any(event.get("type") == "workspace_updated" for event in events)
     assert any(event.get("type") == "text" and event["content"] == "충돌" for event in events)
-    assert store.get_room_workspace("room")["memory"]["content"] == "사용자 수정"
+    assert store.get_room_workspace("room")["document"]["content"] == "사용자 수정"

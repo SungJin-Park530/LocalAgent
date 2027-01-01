@@ -199,6 +199,7 @@ def test_graph_rechecks_context_after_large_tool_result(monkeypatch, tmp_path):
     monkeypatch.setattr("engine.assemble_system_prompt", lambda *args, **kwargs: "system")
     monkeypatch.setattr("engine.room_manager.ROOM_STATE_PATH", str(store.db_path))
     monkeypatch.setattr("engine.workspace_tools", lambda *args: [large_result])
+    monkeypatch.setattr("engine.classify_intent", lambda message: ("chat", 1.0))
     monkeypatch.setattr("engine._select_target_tools", lambda route, selected, active: active)
     list(run_agent_engine("질문", None, [], "test", {"room_id": "test"}, workspace_room_id="test"))
     assert len(calls) == 2

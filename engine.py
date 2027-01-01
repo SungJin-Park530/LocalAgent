@@ -4,7 +4,6 @@ import time
 import json
 import logging
 import math
-import re
 from pathlib import Path
 from typing import Annotated, Generator, Literal, Optional, TypedDict
 
@@ -38,6 +37,7 @@ from config.settings import (
     PROMPTS_DIR,
 )
 from prompt_loader import assemble_system_prompt
+from router_semantic import classify_intent
 
 THINKING_SOFT_CAP_CHARS = 4000
 logger = logging.getLogger("uvicorn.error")
@@ -118,21 +118,6 @@ class AgentState(TypedDict):
     workspace_tool_executed: bool
 
 
-def workspace_intent(text: str) -> str:
-    normalized = " ".join(text.lower().split())
-    if re.search(r"(지\s*마|지\s*말|지\s*않|말고|안\s*(?:해|하|할)|말아\s*줘|기억나|기억해\s*\?|기억하고\s*있|무엇|뭐야|뭔가|알려\s*줘|궁금|어떻게|어떨까|어때|가능해|할\s*수\s*있|할까|할까요|해볼까|해볼까요)", normalized):
-        return "chat"
-    memory = bool(re.search(r"기억|메모|규칙|설정", normalized))
-    document = bool(re.search(r"문서|콘티|초안|원고", normalized))
-    action = bool(re.search(r"기억해|기억하|메모해|메모하|저장|기록해|기록하|추가|이어(?:서)?\s*(?:쓰|써)|덧붙|수정|고쳐|변경|작성|정리해|정리하|바꿔|반영", normalized))
-    if not action or not (memory or document):
-        return "chat"
-    append = bool(re.search(r"추가|이어(?:서)?\s*(?:쓰|써)|덧붙", normalized))
-    if document:
-        return "append_document" if append else "update_document"
-    return "update_memory" if re.search(r"수정|고쳐|변경|바꿔|전체|덮어", normalized) else "append_memory"
-
-
 # ---------------------------------------------------------
 # 4. 그래프 노드 정의
 # ---------------------------------------------------------
@@ -141,8 +126,10 @@ def _select_target_tools(
     selected_tools: list[str],
     active_tool_instances: list,
 ) -> list:
-    allowed = {"update_memory", "append_memory", "update_document", "append_document"}
-    return [item for item in active_tool_instances if item.name == route and item.name in allowed]
+    if route != "document":
+        return []
+    allowed = {"update_document", "append_document"}
+    return [item for item in active_tool_instances if item.name in allowed]
 
 
 def workspace_tools(room_id: str, versions: dict):
@@ -199,7 +186,7 @@ def agent_node(
         [SystemMessage(content=system_prompt)] if system_prompt else []
     ) + state["messages"]
     if target_tools:
-        full_messages.insert(1 if system_prompt else 0, SystemMessage(content=f"사용자의 요청은 방 작업공간 편집 요청입니다. 내용이 충분하면 {target_tools[0].name} 도구로 요청을 반영하세요. 정보가 부족하면 추측하지 말고 질문하세요."))
+        full_messages.insert(1 if system_prompt else 0, SystemMessage(content="사용자의 요청은 공동 문서 편집 요청입니다. 내용이 충분하면 문맥에 따라 update_document 또는 append_document 도구로 요청을 반영하세요. 정보가 부족하면 추측하지 말고 질문하세요."))
 
     def stream_response(messages: list, runner=None) -> AIMessage:
         response_chunk = None
@@ -530,7 +517,7 @@ def run_agent_engine(
     try:
         print("[Graph] stream creation started", flush=True)
         events = graph.stream(
-            {"messages": input_messages, "selected_tools": selected_tools, "route": workspace_intent(user_message) if workspace_room_id else "chat", "workspace_tool_executed": False},
+            {"messages": input_messages, "selected_tools": selected_tools, "route": classify_intent(user_message)[0] if workspace_room_id else "chat", "workspace_tool_executed": False},
             config=config,
             stream_mode=["messages", "updates"],
         )

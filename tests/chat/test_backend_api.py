@@ -129,6 +129,7 @@ def test_workspace_update_blank_model_response_runs_fallback_through_graph(clien
                 yield AIMessageChunk(content="", response_metadata={"done_reason": "stop"})
 
     monkeypatch.setattr(engine, "ChatOllama", Model)
+    monkeypatch.setattr(engine, "classify_intent", lambda message: ("document", 1.0))
     monkeypatch.setattr(engine, "CHECKPOINT_DB_PATH", str(tmp_path / "checkpoints.db"))
     monkeypatch.setattr(engine, "assemble_system_prompt", lambda *args, **kwargs: "system")
     events = parse_events(client.post(f"/api/chat/rooms/{room_id}/stream", json={"message": "문서를 수정해"}))

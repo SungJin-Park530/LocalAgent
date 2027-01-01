@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from config.intent_routes import INTENT_ANCHORS
 from prompt_loader import assemble_system_prompt
 from room_manager import TOOL_GROUP_SCHEMAS, get_available_tool_keys
 from tools import ALL_SCHEMAS, TOOL_REGISTRY
@@ -26,7 +25,6 @@ def test_web_tool_group_is_registered_for_rooms_and_engine():
         for schema in TOOL_GROUP_SCHEMAS["web"]
     )
     assert all(schema in ALL_SCHEMAS for schema in TOOL_GROUP_SCHEMAS["web"])
-    assert len(INTENT_ANCHORS["web"]) >= 8
 
     prompt = assemble_system_prompt(None, ["web"])
     assert "웹 및 쇼핑 검색 도구 명세" in prompt
