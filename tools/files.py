@@ -484,10 +484,7 @@ def check_in_last_search(keyword: str) -> dict:
 FILES_TOOLS = [
     search_folders,
     search_files,
-    export_search_results_to_file,
     read_file,
-    write_file,
-    delete_file,
     move_file,
     check_in_last_search,
 ]
@@ -536,63 +533,12 @@ FILES_SCHEMAS = [
     {
         "type": "function",
         "function": {
-            "name": "export_search_results_to_file",
-            "description": "최근 검색된 파일 목록을 프로젝트 루트의 search_result 폴더 아래 텍스트 파일(.txt)로 저장합니다.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "dest_path": {
-                        "type": "string",
-                        "description": "저장할 파일명 (생략 시 'search_result.txt'로 자동 지정되며 무조건 search_result 디렉터리에 저장됨)"
-                    },
-                    "keyword": {
-                        "type": "string",
-                        "description": "특정 단어가 포함된 항목만 필터링하여 저장하려는 경우 지정"
-                    }
-                },
-                "required": []
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "read_file",
             "description": "텍스트 파일의 내용을 읽어옵니다.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "읽을 텍스트 파일의 절대 경로"}
-                },
-                "required": ["path"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "write_file",
-            "description": "지정한 경로에 텍스트나 소스 코드를 새로 작성하거나 저장합니다.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "작성할 파일의 절대 경로"},
-                    "content": {"type": "string", "description": "파일에 들어갈 전체 텍스트 내용"},
-                    "mode": {"type": "string", "enum": ["w", "append"], "description": "새로쓰기('w') 또는 이어쓰기('append')"}
-                },
-                "required": ["path", "content"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "delete_file",
-            "description": "지정한 파일이나 폴더를 영구 삭제하지 않고 휴지통으로 안전하게 이동합니다.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "휴지통으로 보낼 파일 또는 폴더의 절대 경로"}
                 },
                 "required": ["path"]
             }

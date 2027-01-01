@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.access_log import configure_access_log
-from backend.routers import chat, coding, cube, image, image_generation, image_lora, messages, system
+from backend.routers import chat, coding, cube, image, image_generation, image_lora, messages, system, tools_workspace
 
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -27,3 +27,4 @@ app.include_router(image.router)
 app.include_router(image_generation.router)
 app.include_router(image_lora.router)
 app.include_router(cube.router)
+app.include_router(tools_workspace.router)

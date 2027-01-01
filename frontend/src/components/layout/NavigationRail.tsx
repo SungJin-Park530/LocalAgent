@@ -1,7 +1,11 @@
 import type { SVGProps } from 'react'
 import { Activity, Bot, Box, Code2, Image, MessageSquare, PenTool, Presentation } from 'lucide-react'
 
-export type Mode = 'dashboard' | 'chat' | 'code' | 'image' | 'cube'
+export type Mode = 'dashboard' | 'chat' | 'tools' | 'code' | 'image' | 'cube'
+
+function WrenchIcon(props: SVGProps<SVGSVGElement> & { size?: number }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" width={props.size ?? 20} height={props.size ?? 20} aria-hidden="true"><path d="M14.4 6.1a5 5 0 0 0-5.8 6.4l-6 6a2.1 2.1 0 0 0 3 3l6-6a5 5 0 0 0 6.4-5.8l-3.1 3.1-3.1-.7-.7-3.1z" /></svg>
+}
 
 export interface NavigationRailProps {
   mode: Mode
@@ -23,6 +27,7 @@ export function NavigationRail({ mode, onModeChange }: NavigationRailProps) {
   const items = [
     { id: 'dashboard', label: '대시보드', icon: Activity, mode: 'dashboard' as const },
     { id: 'chat', label: '채팅', icon: MessageSquare, mode: 'chat' as const },
+    { id: 'tools', label: '도구', icon: WrenchIcon, mode: 'tools' as const },
     { id: 'coding', label: '코딩', icon: Code2, mode: 'code' as const },
     { id: 'image', label: '이미지', icon: Image, mode: 'image' as const },
     { id: 'ppt', label: 'PPT', icon: Presentation, mode: null },
@@ -40,7 +45,7 @@ export function NavigationRail({ mode, onModeChange }: NavigationRailProps) {
           return (
             <button
               key={id}
-              data-ui={`nav-item-${id}`}
+              data-ui={id === 'tools' ? 'nav-tools' : `nav-item-${id}`}
               type="button"
               title={itemMode ? label : '준비 중인 기능입니다'}
               aria-label={itemMode ? label : `${label}, 준비 중인 기능입니다`}
